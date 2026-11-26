@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8,<10
+# Starlette hiện tại sử dụng httpx2 cho TestClient.
+httpx2>=2.14,<3.0

@@ -1,0 +1,12 @@
+# SDK có kho Git riêng, không đưa vào source đồ án.
+/flutter/
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/*.py[cod]
+**/.env
+**/.env.*
+!**/.env.example
+**/service-account*.json
+**/firebase-adminsdk*.json
+/backend/.cache/
