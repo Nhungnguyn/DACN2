@@ -38,7 +38,7 @@ class DemoProfilePage extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               const Text(
-                'Chưa đăng nhập Firebase. Dữ liệu chỉ tồn tại trong bộ nhớ và được đặt lại khi tải lại ứng dụng hoặc thoát phiên.',
+                'Chưa đăng nhập tài khoản thật. Dữ liệu chỉ tồn tại trong bộ nhớ và được đặt lại khi tải lại ứng dụng hoặc thoát phiên.',
               ),
             ],
           ),

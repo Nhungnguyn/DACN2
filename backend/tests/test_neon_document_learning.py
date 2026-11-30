@@ -1,0 +1,59 @@
+"""Existing schema only. Isolated TEST database, mocked AI and rollback fixture."""
+import os
+from uuid import uuid4
+
+import pytest
+
+from test_neon_auth_integration import neon_client  # noqa: F401
+from test_neon_library import library_client,pdf_bytes,subject  # noqa: F401
+from app.core.config import settings
+from app.services import ai_provider,document_summary
+
+pytestmark=pytest.mark.skipif(os.getenv("STUDYAI_RUN_NEON_AUTH")!="1",reason="Opt-in isolated PostgreSQL document learning test")
+
+
+def test_postgres_quiz_create_submit_snapshot_and_ownership(library_client,monkeypatch):
+    client,db,root,owner_id=library_client
+    monkeypatch.setattr(settings,"ai_enabled",False)
+    monkeypatch.setattr(ai_provider,"urlopen",lambda *_,**__:pytest.fail("No real AI network"))
+    sid=subject(client)["id"]
+    upload=client.post(f"/subjects/{sid}/documents",files={"file":("quiz.pdf",pdf_bytes(),"application/pdf")})
+    assert upload.status_code==201
+    payload={"document_id":upload.json()["id"],"title":"Quiz integration","questions":[{"prompt":"Stored Q?","options":["A","B"],"correct_index":0,"explanation":"Stored explanation","source_page":1}]}
+    created=client.post("/quizzes",json=payload)
+    assert created.status_code==201,created.text
+    exam=client.get(f"/quizzes/{created.json()['id']}").json()
+    assert "correct_index" not in exam["questions"][0]
+    submission={"request_id":exam["submission_id"],"revision":exam["revision"],"answers":{exam["questions"][0]["id"]:1}}
+    result=client.post(f"/quizzes/{created.json()['id']}/submissions",json=submission)
+    assert result.status_code==200 and result.json()["score"]==0
+    assert client.post(f"/quizzes/{created.json()['id']}/submissions",json=submission).json()==result.json()
+    assert len(client.get(f"/quiz-results/{result.json()['id']}?wrong_only=true").json()["questions"])==1
+    revised=client.post(f"/quizzes/{created.json()['id']}/revisions",json={**payload,"title":"New version"})
+    assert revised.status_code==201 and revised.json()["id"]!=created.json()["id"]
+    assert client.get(f"/quiz-results/{result.json()['id']}").json()["quiz_title"]=="Quiz integration"
+    other=client.post("/auth/register",json={"email":f"learning-other-{uuid4().hex}@example.com","display_name":"Other","password":"Learning-test-password-2026!"})
+    assert other.status_code==201
+    client.headers["Authorization"]=f"Bearer {other.json()['access_token']}"
+    assert client.get(f"/quizzes/{created.json()['id']}").status_code==404
+    assert client.get(f"/quiz-results/{result.json()['id']}").status_code==404
+
+
+def test_postgres_summary_full_text_with_mock_ai_and_persistent_artifact(library_client,monkeypatch):
+    import json
+    client,db,root,owner_id=library_client
+    monkeypatch.setattr(settings,"ai_enabled",True)
+    monkeypatch.setattr(ai_provider,"urlopen",lambda *_,**__:pytest.fail("No real AI network"))
+    def completion(messages):
+        material=json.loads(messages[1]["content"])["material"]
+        return json.dumps({"points":[{"text":"Mock verified summary","chunk_ids":[piece["id"] for piece in material]}]})
+    monkeypatch.setattr(document_summary,"complete_chat",completion)
+    sid=subject(client)["id"]
+    upload=client.post(f"/subjects/{sid}/documents",files={"file":("summary.pdf",pdf_bytes(),"application/pdf")})
+    assert upload.status_code==201
+    job=client.post(f"/documents/{upload.json()['id']}/summaries",json={"page_start":1,"page_end":1})
+    assert job.status_code==201
+    result=client.post(f"/summaries/{job.json()['id']}/advance")
+    assert result.status_code==200 and result.json()["status"]=="completed"
+    assert client.get(f"/summaries/{job.json()['id']}").json()["sections"][0]["sources"][0]["page_start"]==1
+    assert len(list(root.rglob(".summaries/*/*.json")))==1

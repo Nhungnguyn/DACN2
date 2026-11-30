@@ -1,6 +1,40 @@
 # Tự Học AI — đồ án chuyên đề
 
-Ứng dụng hỗ trợ tự học từ tài liệu môn học. **Giai đoạn hiện tại: 2 — giao diện và điều hướng với dữ liệu mẫu.** Chưa tích hợp Firebase, PDF hay API AI thật.
+Ứng dụng hỗ trợ tự học từ tài liệu môn học. **Hiện tại: Giai đoạn 6 — AI RAG trên React Native/Expo, FastAPI và Neon PostgreSQL/pgvector; không dùng Firebase.** Flutter cũ được giữ làm bản dự phòng.
+
+## Chạy bản hiện tại
+
+Đã tích hợp Gemini bằng SDK Python chính thức, giữ OpenAI/mock. Backend chọn Gemini nhưng AI vẫn tắt; chưa gọi API thật. Xem [cấu hình Gemini, kiểm thử và lưu ý model/Free Tier](docs/GEMINI_INTEGRATION_REPORT.md).
+
+Đã bổ sung tóm tắt toàn bộ PDF/khoảng trang và Quiz với chấm điểm backend, snapshot lịch sử, ôn câu sai. Kiểm thử dùng AI mock; chưa kiểm chứng Expo Go, AI thật hoặc PostgreSQL test branch. Không có migration mới. Xem [báo cáo tóm tắt PDF và Quiz](docs/SUMMARY_QUIZ_REPORT.md).
+
+Đã bổ sung lộ trình ôn thi theo quy tắc, lịch tuần/tháng và tiến độ tự ghi. **Migration `20261130_0003` phụ thuộc Flashcard `0002`, đang chờ duyệt; chưa áp dụng trong lượt này.** Tính năng mặc định tắt, không gọi OpenAI. Xem [báo cáo lộ trình](docs/STUDY_PLANS_REPORT.md) và [đề xuất migration](docs/STUDY_PLANS_MIGRATION_REVIEW.md).
+
+Flashcard đã được rà soát lại theo một bộ model/schema chuẩn; hai migration giữ nguyên. Xem [báo cáo hoàn thiện và kiểm thử mới nhất](docs/FLASHCARDS_COMPLETION_REPORT.md). Database test và xác minh migration thực tế vẫn còn thiếu; chưa chạy AI tính phí.
+
+Đã bổ sung code Flashcard, lịch ôn và thống kê từ kết quả trắc nghiệm. **Migration `20261130_0002` đang chờ duyệt, chưa áp dụng; Flashcard mặc định tắt.** Xem [báo cáo](docs/FLASHCARDS_REPORT.md) và [đề xuất migration](docs/FLASHCARDS_MIGRATION_REVIEW.md) trước khi chạy upgrade.
+
+Giai đoạn 6 có dịch vụ embedding/retrieval/chat, lịch sử và giao diện kết nối API. AI mặc định tắt; chưa gọi dịch vụ trả phí. **Đánh giá: PARTIAL**, cần database test, chấp thuận AI thật và kiểm tra Expo Go. Xem [báo cáo và hướng dẫn Giai đoạn 6](docs/PHASE_6_RAG_REPORT.md).
+
+Giai đoạn 5 đã bổ sung mở/tải PDF và guard database test riêng. **Đánh giá mới: PARTIAL**, còn chờ test branch và Expo Go. Xem [báo cáo ngày 30/11](docs/PHASE_5_VERIFICATION_2026_11_30.md) và [hướng dẫn tạo cấu hình test](docs/TEST_DATABASE_SETUP.md). Không chạy dữ liệu thử trên production.
+
+Authentication đã được rà soát lại ngày 30/11/2026: xem [hướng dẫn đăng ký/đăng nhập](docs/PHASE_4_AUTH_GUIDE.md) và [báo cáo kiểm thử Auth](docs/PHASE_4_AUTH_REPORT.md). Các chức năng Giai đoạn 5 tiếp tục được giữ nguyên.
+
+Xem [hướng dẫn Giai đoạn 5](docs/PHASE_5_GUIDE.md) và [báo cáo kiểm thử](docs/PHASE_5_REPORT.md). Backend dùng `.venv` trong `backend`; giao diện nằm ở `mobile-rn`.
+
+```powershell
+cd D:\DACN2\backend
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+Terminal thứ hai:
+
+```powershell
+cd D:\DACN2\mobile-rn
+npx.cmd expo start --clear
+```
+
+Mở Expo Go tương thích SDK 58, quét QR. API cho điện thoại lấy từ `mobile-rn/.env` (IP LAN của máy tính); không có database URL hoặc JWT secret trong frontend. Đăng nhập, thêm môn học rồi chọn PDF. Các hướng dẫn Flutter dưới đây là tài liệu bản cũ.
 
 ## Cấu trúc
 
@@ -87,5 +121,7 @@ Không coi build thành công hoặc widget test là đã kiểm thử trực ti
 - [Kế hoạch 9 giai đoạn](docs/IMPLEMENTATION_PLAN.md)
 - [Hợp đồng API hiện tại](docs/API.md)
 - [Sơ đồ hệ thống](diagrams/system.md)
+- [Kế hoạch chuyển sang React Native + PostgreSQL](docs/MIGRATION_PLAN.md)
+- [Đề xuất PostgreSQL và pgvector](docs/POSTGRESQL_PGVECTOR_DESIGN.md)
 
-Quản lý mã nguồn bằng Git ở thư mục gốc, loại trừ Flutter SDK, venv, build và khóa bí mật. Không commit hoặc đẩy lên kho từ xa tự động. Chưa cấu hình Firebase hoặc khóa AI; các thông tin này chỉ bổ sung vào giai đoạn tương ứng.
+Quản lý mã nguồn bằng Git ở thư mục gốc, loại trừ Flutter SDK, venv, build và khóa bí mật. Không commit hoặc đẩy lên kho từ xa tự động. Kiến trúc mới không sử dụng Firebase.

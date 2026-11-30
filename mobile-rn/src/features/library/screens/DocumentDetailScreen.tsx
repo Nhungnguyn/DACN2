@@ -1,0 +1,87 @@
+import { useCallback, useState } from "react";
+import { Platform, Pressable, Text, View } from "react-native";
+import { router, useLocalSearchParams } from "expo-router";
+import { useAuth } from "../../../auth/AuthContext";
+import { libraryApi } from "../../../services/library";
+import { accessPdf } from "../../../services/pdfAccess";
+import { chatApi } from "../../../services/chat";
+import { PrimaryButton } from "../../../components/PrimaryButton";
+import { Badge, DeleteConfirmation, Heading, RemoteState, SectionHeading, StudyScreen, ui, formatFileSize } from "../components/LibraryUI";
+import { documentState, friendlyError } from "../presentation";
+import { useRemote, useRemoteList } from "../hooks/useRemote";
+
+export default function DocumentDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { runAuthenticated } = useAuth();
+  const aiStatus = useRemote(useCallback(() => runAuthenticated(token => chatApi.status(token)), [runAuthenticated]));
+  const [pdfAction, setPdfAction] = useState<"open" | "download" | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  async function handlePdf(action: "open" | "download") {
+    if (pdfAction) return;
+    setPdfAction(action); setPdfError(null);
+    try { await accessPdf(id, action, () => runAuthenticated(token => libraryApi.pdf(token, id))); }
+    catch (error) { setPdfError(error instanceof Error ? error.message : "Không thể mở PDF."); }
+    finally { setPdfAction(null); }
+  }
+  const metadata = useRemote(useCallback(() => runAuthenticated(token => libraryApi.document(token, id)), [runAuthenticated, id]));
+  const chunks = useRemoteList(useCallback((offset: number) => runAuthenticated(token => libraryApi.chunks(token, id, offset)), [runAuthenticated, id]), 50);
+  const [indexing, setIndexing] = useState(false);
+  const [indexError, setIndexError] = useState<string | null>(null);
+  const [indexNotice, setIndexNotice] = useState<string | null>(null);
+  const [processing, setProcessing] = useState(false);
+  const [processingError, setProcessingError] = useState<string | null>(null);
+  async function processPdf() {
+    if (processing) return;
+    setProcessing(true); setProcessingError(null);
+    try {
+      await runAuthenticated(token => libraryApi.processDocument(token, id));
+      await Promise.all([metadata.reload(), chunks.reload()]);
+    } catch (error) {
+      setProcessingError(error instanceof Error ? error.message : "Không thể xử lý PDF.");
+      await metadata.reload();
+    } finally { setProcessing(false); }
+  }
+  async function indexDocument() {
+    if (indexing) return;
+    setIndexing(true); setIndexError(null); setIndexNotice(null);
+    try {
+      const result = await runAuthenticated(token => libraryApi.indexDocument(token, id));
+      setIndexNotice(`Đã lập chỉ mục ${result.embedded_chunk_count}/${result.chunk_count} đoạn bằng ${result.embedding_model} (${result.embedding_dimensions} chiều).${result.embedded_chunk_count < result.chunk_count ? " Bấm chuẩn bị tiếp để xử lý batch còn lại." : ""}`);
+      await metadata.reload();
+    } catch (error) {
+      setIndexError(error instanceof Error ? error.message : "Không thể lập chỉ mục tài liệu.");
+    } finally { setIndexing(false); }
+  }
+  return <StudyScreen>
+    <Pressable accessibilityRole="button" style={{ minHeight: 44, justifyContent: "center" }} onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)/documents")}><Text style={ui.link}>← Quay lại</Text></Pressable>
+    <RemoteState loading={metadata.loading} error={metadata.error} onRetry={() => void metadata.reload()} />
+    {!metadata.loading && !metadata.error && metadata.data ? <>
+      <Heading title={metadata.data.title} subtitle={`${metadata.data.page_count ?? "?"} trang · ${formatFileSize(metadata.data.size_bytes)}`} />
+      <Badge label={documentState(metadata.data).label} tone={documentState(metadata.data).tone} />
+      <PrimaryButton label="Hỏi AI về tài liệu này" disabled={metadata.data.status !== "ready" || metadata.data.chunk_count === 0} onPress={() => router.push({ pathname: "/(tabs)/chat", params: { documentId: id } })} />
+      <PrimaryButton label={Platform.OS === "web" ? "Mở PDF" : "Mở / chia sẻ PDF"} secondary loading={pdfAction === "open"} disabled={pdfAction !== null} onPress={() => void handlePdf("open")} />
+      {Platform.OS === "web" ? <PrimaryButton label="Tải PDF" secondary loading={pdfAction === "download"} disabled={pdfAction !== null} onPress={() => void handlePdf("download")} /> : null}
+      {pdfError ? <Text accessibilityRole="alert" style={ui.error}>{pdfError}</Text> : null}
+      <PrimaryButton label="Tóm tắt toàn bộ PDF / khoảng trang" secondary onPress={()=>router.push({pathname:"/learning/summary/[id]",params:{id}})} />
+      <PrimaryButton label="Quiz: tạo đề, làm bài và ôn câu sai" secondary onPress={()=>router.push({pathname:"/learning/quizzes/[id]",params:{id}})} />
+      {metadata.data.processing_error ? <Text style={ui.error}>{metadata.data.processing_error}</Text> : null}
+      {metadata.data.chunk_count === 0 ? <>
+        <Text style={ui.muted}>Có thể thử trích xuất lại file đã lưu. File scan vẫn cần OCR, hiện chưa hỗ trợ.</Text>
+        <PrimaryButton label="Thử xử lý PDF" loading={processing} disabled={indexing} onPress={() => void processPdf()} />
+        {processingError ? <Text accessibilityRole="alert" style={ui.error}>{processingError}</Text> : null}
+      </> : null}
+      {metadata.data.status === "ready" && metadata.data.chunk_count > metadata.data.embedded_chunk_count ? <>
+        <Text style={ui.muted}>{metadata.data.embedded_chunk_count}/{metadata.data.chunk_count} đoạn đã có embedding. Việc lập chỉ mục sẽ gửi nội dung PDF đã trích xuất đến dịch vụ AI đã cấu hình.</Text>
+        <Text style={ui.muted}>{aiStatus.error ? friendlyError(aiStatus.error) : aiStatus.loading ? "Đang kiểm tra AI…" : aiStatus.data?.enabled && aiStatus.data.configured ? "Chuẩn bị nội dung sẽ sử dụng quota AI của tài khoản." : "AI chưa sẵn sàng. Bạn vẫn có thể đọc PDF và tạo Quiz thủ công."}</Text>
+        <PrimaryButton label="Chuẩn bị tài liệu cho AI" loading={indexing} disabled={!aiStatus.data?.enabled || !aiStatus.data?.configured || !!aiStatus.error || processing} onPress={() => void indexDocument()} />
+        {indexError ? <Text accessibilityRole="alert" style={ui.error}>{indexError}</Text> : null}
+      </> : null}
+      {indexNotice ? <Text accessibilityLiveRegion="polite" style={ui.link}>{indexNotice}</Text> : null}
+      <SectionHeading title="Nội dung tài liệu" />
+      <RemoteState loading={chunks.loading} error={chunks.error} empty={chunks.data.length ? undefined : "Chưa có văn bản trích xuất. File scan có thể cần OCR."} onRetry={() => void chunks.reload()} />
+      {!chunks.loading && !chunks.error ? chunks.data.map(chunk => <View key={chunk.id} style={ui.card}><Text style={ui.eyebrow}>Trang {chunk.page_start}{chunk.page_end !== chunk.page_start ? `–${chunk.page_end}` : ""} · Đoạn {chunk.chunk_index + 1}</Text><Text selectable style={{ color: "#1D2A26", fontSize: 16, lineHeight: 26 }}>{chunk.text}</Text></View>) : null}
+      {chunks.hasMore && !chunks.loading ? <PrimaryButton label="Tải thêm nội dung" secondary onPress={() => void chunks.loadMore()} /> : null}
+      <DeleteConfirmation title="Xóa tài liệu PDF" message="File PDF và các đoạn trích xuất của tài liệu này sẽ bị xóa. Nếu tài liệu đã có hội thoại hoặc bài luyện, hệ thống sẽ giữ lại và từ chối xóa." onConfirm={async () => { await runAuthenticated(token => libraryApi.deleteDocument(token, id)); router.back(); }} />
+    </> : null}
+  </StudyScreen>;
+}

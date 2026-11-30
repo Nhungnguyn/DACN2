@@ -1,0 +1,229 @@
+from datetime import date, datetime, timedelta, timezone
+from uuid import UUID, uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+
+from app.models.study import Document, User
+from app.models.study_plans import StudyPlan, StudyTask, StudySession
+from app.schemas.study_plans import PlanInput, PlanResponse, TaskResponse
+from app.services.library import owned_subject
+from app.services.study_recommendations import candidates_for
+from app.services.study_scheduler import Candidate, allocate, daily_capacity, local_today
+
+
+def clock():
+    return datetime.now(timezone.utc)
+
+
+def owned_plan(db,identifier,user_id):
+    plan = db.scalar(select(StudyPlan).where(StudyPlan.id==identifier,StudyPlan.user_id==user_id))
+    if plan is None:
+        raise HTTPException(404,"Không tìm thấy kế hoạch.")
+    return plan
+
+
+def owned_task(db,identifier,user_id):
+    task = db.scalar(select(StudyTask).where(StudyTask.id==identifier,StudyTask.user_id==user_id))
+    if task is None:
+        raise HTTPException(404,"Không tìm thấy nhiệm vụ.")
+    return task
+
+
+def lock_owner(db,user_id):
+    # Serialize budget-changing operations across ALL this user's plans.
+    if db.scalar(select(User.id).where(User.id==user_id).with_for_update()) is None:
+        raise HTTPException(404,"Không tìm thấy tài khoản.")
+
+
+def commit(db):
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409,"Dữ liệu liên quan đã thay đổi; hãy tải lại kế hoạch.") from None
+
+
+def input_documents(db,user_id,payload,now):
+    owned_subject(db,payload.subject_id,user_id)
+    try:
+        daily_capacity(now,payload.timezone,payload.exam_date,payload.daily_minutes)
+    except ValueError:
+        raise HTTPException(422,"Ngày thi phải cách hôm nay 1–180 ngày theo múi giờ đã chọn.") from None
+    documents = db.scalars(select(Document).where(Document.id.in_(payload.document_ids),Document.user_id==user_id)
+        .order_by(Document.id)).all()
+    if len(documents)!=len(payload.document_ids):
+        raise HTTPException(404,"Có tài liệu không tồn tại hoặc không thuộc tài khoản.")
+    if any(document.subject_id!=payload.subject_id for document in documents):
+        raise HTTPException(422,"Tài liệu phải thuộc môn học đã chọn.")
+    return documents
+
+
+def active_tasks(db,user_id,plan_id):
+    return db.scalars(select(StudyTask).where(StudyTask.user_id==user_id,StudyTask.plan_id==plan_id,StudyTask.is_active.is_(True))).all()
+
+
+def plan_response(db,plan,now=None):
+    now = now or clock()
+    today = local_today(now,plan.timezone)
+    tasks = active_tasks(db,plan.user_id,plan.id)
+    completed = [task for task in tasks if task.status=="completed"]
+    unallocated = [task for task in tasks if task.scheduled_for is None and task.status!="completed"]
+    reported_sum,reported_count=db.execute(select(func.sum(StudyTask.actual_minutes),func.count(StudyTask.actual_minutes))
+        .where(StudyTask.user_id==plan.user_id,StudyTask.plan_id==plan.id)).one()
+    values = {field:getattr(plan,field) for field in PlanResponse.model_fields if hasattr(plan,field)}
+    values.update({
+        "subject_name":owned_subject(db,plan.subject_id,plan.user_id).name,
+        "today":today,"days_remaining":max(0,(plan.exam_date-today).days),"total_tasks":len(tasks),"completed_tasks":len(completed),
+        "missed_tasks":sum(task.status=="missed" for task in tasks),
+        "overdue_tasks":sum(task.scheduled_for is not None and task.scheduled_for<today and task.status!="completed" for task in tasks),
+        "unscheduled_tasks":len(unallocated),"unscheduled_minutes":sum(task.duration_minutes for task in unallocated),
+        "planned_minutes":sum(task.duration_minutes for task in tasks),"completed_minutes":sum(task.duration_minutes for task in completed),
+        "reported_minutes":int(reported_sum) if reported_count else None,"progress_percent":round(100*len(completed)/len(tasks),1) if tasks else 0.0})
+    return PlanResponse.model_validate(values)
+
+
+def task_response(db,task,plan=None,now=None,subject_name=None):
+    plan = plan or owned_plan(db,task.plan_id,task.user_id)
+    today = local_today(now or clock(),plan.timezone)
+    return TaskResponse.model_validate({**{field:getattr(task,field) for field in TaskResponse.model_fields if hasattr(task,field)},
+        "subject_id":plan.subject_id,"subject_name":subject_name if subject_name is not None else owned_subject(db,plan.subject_id,task.user_id).name,
+        "is_overdue":task.scheduled_for is not None and task.scheduled_for<today and task.status!="completed"})
+
+
+def capacity_for(db,user_id,payload,now,exclude_plan=None):
+    today = local_today(now,payload.timezone)
+    other_plans = db.scalars(select(StudyPlan).where(StudyPlan.user_id==user_id,StudyPlan.exam_date>today)).all()
+    if any(plan.id!=exclude_plan and plan.timezone!=payload.timezone for plan in other_plans):
+        raise HTTPException(409,"Các kế hoạch đang hoạt động cần dùng cùng múi giờ để kiểm soát tổng thời lượng.")
+    booked = db.scalars(select(StudyTask).where(StudyTask.user_id==user_id,StudyTask.is_active.is_(True),
+        StudyTask.scheduled_for>=today,StudyTask.scheduled_for<payload.exam_date)).all()
+    booked = [task for task in booked if task.plan_id!=exclude_plan or task.status=="completed"]
+    occupied = {}
+    completed_today = 0
+    for task in booked:
+        occupied[task.scheduled_for] = occupied.get(task.scheduled_for,0)+task.duration_minutes
+        if task.scheduled_for==today and task.status=="completed":
+            completed_today += task.duration_minutes
+    capacities = daily_capacity(now,payload.timezone,payload.exam_date,payload.daily_minutes,completed_today=completed_today)
+    for day in capacities:
+        for plan in other_plans:
+            if plan.id!=exclude_plan and day<plan.exam_date:
+                capacities[day] = min(capacities[day],plan.daily_minutes)
+        if occupied.get(day,0)>capacities[day]:
+            raise HTTPException(409,"Thời lượng mới nhỏ hơn nhiệm vụ đã giữ chỗ. Điều chỉnh các kế hoạch liên quan trước.")
+    shared_limit=min([payload.daily_minutes]+[plan.daily_minutes for plan in other_plans if plan.id!=exclude_plan])
+    return capacities,occupied,shared_limit
+
+
+def append_event(db,task,*,to_status,new_date,reason,request_id=None,reported_minutes=None):
+    event = StudySession(user_id=task.user_id,task_id=task.id,request_id=request_id or f"system_{uuid4().hex}",
+        task_version=task.version,from_status=task.status,to_status=to_status,previous_date=task.scheduled_for,
+        new_date=new_date,reported_minutes=reported_minutes,reason=reason,created_at=clock())
+    db.add(event)
+    return event
+
+
+def create_plan(db,user_id,payload):
+    lock_owner(db,user_id)
+    now = clock()
+    documents = input_documents(db,user_id,payload,now)
+    capacities,occupied,shared_limit = capacity_for(db,user_id,payload,now)
+    candidates = candidates_for(db,user_id,payload,documents,[],now,block_limit=shared_limit)
+    assigned = allocate(candidates,capacities,occupied)
+    plan = StudyPlan(user_id=user_id,**payload.model_dump(exclude={"document_ids"}),document_ids=[str(value) for value in payload.document_ids])
+    db.add(plan); db.flush()
+    add_tasks(db,plan,assigned)
+    commit(db); db.refresh(plan)
+    return plan_response(db,plan,now)
+
+
+def add_tasks(db,plan,assigned):
+    for item,day in assigned:
+        db.add(StudyTask(user_id=plan.user_id,plan_id=plan.id,generation=plan.generation,resource_key=item.key,title=item.title,
+            activity=item.activity,duration_minutes=item.minutes,scheduled_for=day,priority=item.priority,reason=item.reason,
+            document_id=item.document_id,quiz_id=item.quiz_id,question_id=item.question_id,flashcard_id=item.flashcard_id,source_page=item.source_page))
+
+
+def update_plan(db,user_id,identifier,payload):
+    lock_owner(db,user_id)
+    plan = owned_plan(db,identifier,user_id)
+    if plan.version!=payload.expected_version:
+        raise HTTPException(409,"Kế hoạch đã thay đổi; hãy tải lại.")
+    if plan.subject_id!=payload.subject_id:
+        raise HTTPException(422,"Không đổi môn của kế hoạch; hãy tạo kế hoạch mới.")
+    now = clock()
+    documents = input_documents(db,user_id,payload,now)
+    tasks = active_tasks(db,user_id,plan.id)
+    capacities,occupied,shared_limit = capacity_for(db,user_id,payload,now,exclude_plan=plan.id)
+    candidates = candidates_for(db,user_id,payload,documents,[task for task in tasks if task.status=="completed"],now,block_limit=shared_limit)
+    assigned = allocate(candidates,capacities,occupied)
+    for task in tasks:
+        if task.status!="completed":
+            append_event(db,task,to_status=task.status,new_date=task.scheduled_for,reason="Lưu trữ nhiệm vụ cũ khi chỉnh kế hoạch; không xóa lịch sử.")
+            task.is_active=False; task.version+=1
+    for field,value in payload.model_dump(exclude={"document_ids","expected_version"}).items():
+        setattr(plan,field,value)
+    plan.document_ids=[str(value) for value in payload.document_ids]
+    plan.generation+=1; plan.version+=1
+    add_tasks(db,plan,assigned)
+    commit(db); db.refresh(plan)
+    return plan_response(db,plan,now)
+
+
+def reschedule(db,user_id,identifier,expected_version):
+    lock_owner(db,user_id)
+    plan = owned_plan(db,identifier,user_id)
+    if plan.version!=expected_version:
+        raise HTTPException(409,"Kế hoạch đã thay đổi; hãy tải lại.")
+    now = clock()
+    payload = PlanInput.model_validate(plan,from_attributes=True)
+    input_documents(db,user_id,payload,now)
+    capacities,occupied,_ = capacity_for(db,user_id,payload,now,exclude_plan=plan.id)
+    today = local_today(now,plan.timezone)
+    tasks = [task for task in active_tasks(db,user_id,plan.id) if task.status!="completed"]
+    candidate_by_key = {}
+    for task in tasks:
+        earliest = today
+        if task.flashcard_id:
+            from app.models.flashcards import Flashcard
+            card = db.scalar(select(Flashcard).where(Flashcard.id==task.flashcard_id,Flashcard.user_id==user_id))
+            if card:
+                due = card.due_at if card.due_at.tzinfo else card.due_at.replace(tzinfo=timezone.utc)
+                earliest = max(today,local_today(due,plan.timezone))
+        overdue = task.status=="missed" or (task.scheduled_for is not None and task.scheduled_for<today)
+        candidate_by_key[task.resource_key] = Candidate(task.resource_key,task.title,task.activity,task.duration_minutes,
+            task.priority+(100 if overdue else 0),task.reason,earliest)
+    assignment = {item.key:day for item,day in allocate(list(candidate_by_key.values()),capacities,occupied)}
+    for task in tasks:
+        day = assignment[task.resource_key]
+        status = "not_started" if task.status=="missed" else task.status
+        append_event(db,task,to_status=status,new_date=day,reason="Xếp lại từ hôm nay; ưu tiên nhiệm vụ bỏ lỡ, giữ nguyên lịch sử.")
+        task.scheduled_for=day; task.status=status; task.version+=1
+    plan.version+=1
+    commit(db); db.refresh(plan)
+    return plan_response(db,plan,now)
+
+
+def update_task(db,user_id,identifier,payload):
+    lock_owner(db,user_id)
+    task = owned_task(db,identifier,user_id)
+    previous = db.scalar(select(StudySession).where(StudySession.user_id==user_id,StudySession.request_id==payload.request_id))
+    if previous:
+        if previous.task_id!=task.id or previous.to_status!=payload.status or previous.task_version!=payload.expected_version or previous.reported_minutes!=payload.actual_minutes:
+            raise HTTPException(409,"Mã gửi lại không khớp lần cập nhật trước.")
+        return previous
+    if not task.is_active or task.version!=payload.expected_version:
+        raise HTTPException(409,"Nhiệm vụ đã thay đổi hoặc đã lưu trữ; hãy tải lại.")
+    if task.status=="completed" and payload.status not in {"completed","not_started"}:
+        raise HTTPException(409,"Mở lại nhiệm vụ trước khi đổi sang trạng thái khác.")
+    plan = owned_plan(db,task.plan_id,user_id)
+    event = append_event(db,task,to_status=payload.status,new_date=task.scheduled_for,
+        request_id=payload.request_id,reported_minutes=payload.actual_minutes,reason="Người học tự cập nhật tiến độ; thời gian là số phút tự khai nếu có.")
+    task.status=payload.status; task.version+=1
+    if payload.actual_minutes is not None:
+        task.actual_minutes=payload.actual_minutes
+    plan.version+=1
+    commit(db); db.refresh(event)
+    return event

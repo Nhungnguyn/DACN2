@@ -1,5 +1,11 @@
 # Kế hoạch triển khai
 
+## Cập nhật kiến trúc hiện tại — 27/11/2026
+
+Theo yêu cầu mới nhất, đồ án chuyển sang React Native + Expo + TypeScript, FastAPI và Neon PostgreSQL/pgvector, **không dùng Firebase**. Các mô tả Firebase/Flutter bên dưới là kế hoạch lịch sử, không áp dụng cho bản hiện tại.
+
+Giai đoạn 4: Auth Argon2/JWT, refresh rotation, SecureStore và cookie HttpOnly. Giai đoạn 5: CRUD môn học theo tài khoản, upload/lưu PDF, pypdf/chunks, UI API thật. Schema hiện tại và migration `20261127_0001` giữ nguyên. Xem `PHASE_5_GUIDE.md` và `PHASE_5_REPORT.md` để biết phạm vi và kết quả hiện tại. Chưa triển khai embedding hoặc AI.
+
 ## Nguyên tắc
 
 - Giai đoạn 1 đã kiểm tra xong. Người dùng đã yêu cầu tiếp tục Giai đoạn 2; chưa triển khai Giai đoạn 3.
@@ -22,6 +28,10 @@
 | 8 | Quiz, chấm điểm, lịch sử | Kiểm tra cấu trúc câu hỏi, đáp án, tính điểm ở backend, quyền đọc kết quả |
 | 9 | Kiểm thử toàn luồng, tối ưu, demo và báo cáo | Kịch bản demo có thể lặp lại, hướng dẫn cài đặt và giới hạn đã biết |
 
+## Trạng thái Giai đoạn 3
+
+Khung Flutter Authentication/Firestore, backend Firebase Admin và Firestore rules đã được chuẩn bị. Giai đoạn này chưa hoàn tất kết quả thực tế vì chưa có Firebase project/config thật. Xem `docs/FIREBASE_PHASE_3_SETUP.md` và `docs/PHASE_3_REPORT.md`.
+
 ## Công việc Giai đoạn 1
 
 1. Kiểm kê source, SDK Flutter, Python, Git và dung lượng đĩa.
@@ -39,6 +49,10 @@
 4. Gắn nhãn mẫu toàn cục; không báo upload thật, tạo tài khoản thật hoặc trả lời AI thật.
 5. Kiểm tra điều hướng, validation, cách ly chat theo tài liệu, tính điểm, reset phiên và màn hình nhỏ/chữ lớn.
 6. Cập nhật hướng dẫn demo và báo cáo kết quả thật trong `PHASE_2_REPORT.md`.
+
+## Trạng thái Giai đoạn 2
+
+Giai đoạn 2 đã có mã nguồn và kiểm thử widget/repository trong workspace. Lịch sử và quiz là dữ liệu trong RAM; tài khoản, PDF, backend và AI vẫn chưa tích hợp.
 
 ## Ranh giới sau Giai đoạn 1 và 2
 

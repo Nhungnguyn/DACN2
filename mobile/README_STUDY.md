@@ -19,4 +19,4 @@ Flutter SDK hiện tại tách Material UI thành package `material_ui`, đã c�
 
 Bài kiểm thử cũ tiếp tục kiểm tra ứng dụng mẫu. `test/study_app_test.dart` kiểm tra khung Giai đoạn 1. `test/demo_app_test.dart` và `test/demo_repository_test.dart` kiểm tra luồng Giai đoạn 2. Widget kiểm thử không thay thế chạy trực tiếp trên thiết bị Android. Xem [kịch bản demo](../docs/DEMO_GUIDE.md).
 
-Chưa gọi backend, chưa cấu hình Firebase hoặc AI. Xem [README gốc](../README.md) để chạy Android và backend.
+Chưa gọi backend PostgreSQL hoặc AI trong bản demo này. Xem [README gốc](../README.md) để chạy Android và backend.

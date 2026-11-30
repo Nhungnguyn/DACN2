@@ -1,0 +1,44 @@
+import { useCallback,useState } from "react";
+import { Text,View } from "react-native";
+import { router,useLocalSearchParams } from "expo-router";
+import { useAuth } from "../../auth/AuthContext";
+import { PrimaryButton } from "../../components/PrimaryButton";
+import { learningApi } from "../../services/documentLearning";
+import { BackLink,Choice } from "../flashcards/components";
+import { Heading,RemoteState,StudyScreen,ui } from "../library/components/LibraryUI";
+import { useRemote } from "../library/hooks/useRemote";
+
+export default function QuizResultScreen(){
+  const {id}=useLocalSearchParams<{id:string}>();
+  const {runAuthenticated}=useAuth();
+  const [wrongOnly,setWrongOnly]=useState(false);
+  const [practice,setPractice]=useState(false);
+  const [choices,setChoices]=useState<Record<string,number>>({});
+  const [checked,setChecked]=useState<string[]>([]);
+  const result=useRemote(useCallback(()=>runAuthenticated(token=>learningApi.result(token,id,wrongOnly)),[id,wrongOnly,runAuthenticated]));
+  function togglePractice(){setPractice(!practice);setWrongOnly(true);setChoices({});setChecked([]);}
+  return <StudyScreen><BackLink/><Heading title="Kết quả bài làm"/>
+    <RemoteState loading={result.loading} error={result.error} onRetry={()=>void result.reload()}/>
+    {result.data?<>
+      <View style={ui.card}><Text style={ui.cardTitle}>{result.data.quiz_title}</Text><Text style={ui.title}>{result.data.score}/{result.data.total}</Text><Text style={ui.eyebrow}>{result.data.percentage}% đúng</Text>
+        <Text style={ui.muted}>{new Date(result.data.completed_at).toLocaleString()}</Text><Text style={ui.muted}>{result.data.message}</Text>
+      </View>
+      <PrimaryButton label={wrongOnly?"Xem tất cả câu":"Chỉ xem câu sai / bỏ trống"} secondary onPress={()=>{setWrongOnly(!wrongOnly);setPractice(false);}}/>
+      {result.data.snapshot_available?<PrimaryButton label={practice?"Dừng luyện câu sai":"Tự luyện lại các câu sai"} secondary onPress={togglePractice}/>:null}
+      {practice?<Text style={ui.muted}>Luyện nhanh trên snapshot của bài cũ, không ghi đè điểm hoặc tạo kết quả mới. Muốn chấm/lưu một lượt mới, chọn Làm lại đề.</Text>:null}
+      {!result.loading&&!result.error&&wrongOnly&&result.data.snapshot_available&&!result.data.questions.length?<Text style={ui.muted}>Không có câu sai trong bài này.</Text>:null}
+      {!result.loading&&!result.error?result.data.questions.map((question,index)=><View key={question.id} style={ui.card}>
+        <Text style={ui.cardTitle}>{index+1}. {question.prompt}</Text>
+        {practice?question.options.map((option,choice)=><Choice key={choice} label={`${choice+1}. ${option}`} active={choices[question.id]===choice} onPress={()=>{setChoices(current=>({...current,[question.id]:choice}));setChecked(ids=>ids.filter(key=>key!==question.id));}}/>):question.options.map((option,choice)=><Text key={choice} style={ui.muted}>{choice+1}. {option}</Text>)}
+        {practice?<PrimaryButton label="Kiểm tra đáp án luyện" secondary disabled={choices[question.id]===undefined} onPress={()=>setChecked(ids=>[...ids.filter(key=>key!==question.id),question.id])}/>:<Text style={question.is_correct?ui.eyebrow:ui.error}>{question.is_correct?"Đã trả lời đúng":"Sai / bỏ trống"} · Đã chọn: {question.selected_index===null?"Chưa chọn":question.options[question.selected_index]}</Text>}
+        {!practice||checked.includes(question.id)?<>
+          {practice?<Text style={choices[question.id]===question.correct_index?ui.eyebrow:ui.error}>{choices[question.id]===question.correct_index?"Bạn đã chọn đúng trong lượt luyện":"Chưa đúng, hãy xem giải thích rồi thử lại"}</Text>:null}
+          <Text style={ui.eyebrow}>Đáp án tại thời điểm nộp: {question.options[question.correct_index]}</Text>
+          <Text style={ui.muted}>{question.explanation??"Chưa có giải thích."}</Text>
+        </>:null}
+        {question.source_page?<PrimaryButton label={`Đối chiếu PDF nguồn · trang ${question.source_page}`} secondary onPress={()=>router.push({pathname:"/documents/[id]",params:{id:result.data!.document_id}})}/>:null}
+      </View>):null}
+      <PrimaryButton label="Làm lại đề và lưu kết quả mới" onPress={()=>router.push({pathname:"/learning/quiz/[id]",params:{id:result.data!.quiz_id}})}/>
+    </>:null}
+  </StudyScreen>;
+}

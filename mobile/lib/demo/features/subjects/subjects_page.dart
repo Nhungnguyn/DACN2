@@ -132,7 +132,7 @@ class _AddSubjectDialogState extends State<_AddSubjectDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                'Chỉ lưu trong phiên minh họa, không ghi lên Firestore.',
+                'Chỉ lưu trong phiên minh họa, không ghi dữ liệu lên máy chủ.',
               ),
               const SizedBox(height: 16),
               TextFormField(

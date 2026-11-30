@@ -32,4 +32,4 @@ Nếu đang chạy khung Giai đoạn 1, dừng bằng `q` rồi chạy lại l�
 
 ## Giới hạn
 
-Không có Firebase, upload thật, PDF thật, AI, lưu trữ bền vững hoặc tài khoản thật. Đây là bộ giao diện cho Giai đoạn 2; backend `/health` vẫn giữ nguyên Giai đoạn 1. Chưa triển khai Giai đoạn 3.
+Không có upload PDF thật, AI, lưu trữ bền vững hoặc tài khoản thật. Đây là bộ giao diện demo Flutter hiện có; backend `/health` vẫn độc lập Giai đoạn khởi tạo. Kiến trúc React Native/PostgreSQL mới chưa triển khai chức năng tương ứng.

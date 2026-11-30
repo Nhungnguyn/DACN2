@@ -12,7 +12,7 @@ class DemoNotice extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
     color: const Color(0xFFFFF0CF),
     child: const Text(
-      'DỮ LIỆU MẪU · Chỉ lưu trong phiên · Chưa kết nối Firebase / AI',
+      'DỮ LIỆU MẪU · Chỉ lưu trong phiên · Chưa kết nối backend / AI',
       style: TextStyle(fontSize: 12, color: Color(0xFF62491A)),
       textAlign: TextAlign.center,
     ),
