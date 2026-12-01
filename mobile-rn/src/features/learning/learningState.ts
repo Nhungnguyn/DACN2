@@ -1,4 +1,4 @@
-import type { PageRange,QuizExam,QuizSubmission } from "../../services/documentLearning";
+import type { DocumentSummary,PageRange,QuizExam,QuizSubmission } from "../../services/documentLearning";
 
 export function pageRange(start:string,end:string):PageRange{
   if(!start.trim()&&!end.trim())return {};
@@ -14,7 +14,6 @@ export function prepareSubmission(exam:QuizExam,answers:Record<string,number>,re
   }
   return {request_id:requestId,revision:exam.revision,answers:{...answers}};
 }
-import type { DocumentSummary } from "../../services/documentLearning";
 
 export async function finishSummary(initial: DocumentSummary, advance: (id: string) => Promise<DocumentSummary>, onProgress: (job: DocumentSummary) => void, shouldStop: () => boolean) {
   let current = initial;

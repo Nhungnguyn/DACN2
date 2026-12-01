@@ -26,6 +26,7 @@ export default function SummaryScreen(){
   const aiReady=!!status.data?.enabled&&!!status.data?.configured&&!status.error;
   async function create(){
     if(flight.current)return;
+    if(range&&(!start.trim()||!end.trim())){setError("Điền cả trang đầu và trang cuối cho khoảng trang đã chọn.");return;}
     flight.current=true;setBusy(true);setError(null);
     try{setJob(await runAuthenticated(token=>learningApi.startSummary(token,id,range?pageRange(start,end):{})));await previous.reload();}
     catch(reason){setError(reason instanceof Error?reason.message:"Không thể chuẩn bị tóm tắt.");}

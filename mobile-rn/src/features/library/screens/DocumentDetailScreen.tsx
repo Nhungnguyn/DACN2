@@ -62,7 +62,8 @@ export default function DocumentDetailScreen() {
       <PrimaryButton label={Platform.OS === "web" ? "Mở PDF" : "Mở / chia sẻ PDF"} secondary loading={pdfAction === "open"} disabled={pdfAction !== null} onPress={() => void handlePdf("open")} />
       {Platform.OS === "web" ? <PrimaryButton label="Tải PDF" secondary loading={pdfAction === "download"} disabled={pdfAction !== null} onPress={() => void handlePdf("download")} /> : null}
       {pdfError ? <Text accessibilityRole="alert" style={ui.error}>{pdfError}</Text> : null}
-      <PrimaryButton label="Tóm tắt toàn bộ PDF / khoảng trang" secondary onPress={()=>router.push({pathname:"/learning/summary/[id]",params:{id}})} />
+      <PrimaryButton label="Tóm tắt bằng AI" secondary disabled={metadata.data.status!=="ready"||metadata.data.chunk_count===0} onPress={()=>router.push({pathname:"/learning/summary/[id]",params:{id}})} />
+      <PrimaryButton label="Tạo Quiz bằng AI" secondary disabled={metadata.data.status!=="ready"||metadata.data.chunk_count===0} onPress={()=>router.push({pathname:"/learning/create-quiz",params:{documentId:id}})} />
       <PrimaryButton label="Quiz: tạo đề, làm bài và ôn câu sai" secondary onPress={()=>router.push({pathname:"/learning/quizzes/[id]",params:{id}})} />
       {metadata.data.processing_error ? <Text style={ui.error}>{metadata.data.processing_error}</Text> : null}
       {metadata.data.chunk_count === 0 ? <>

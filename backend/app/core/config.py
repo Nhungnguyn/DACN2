@@ -24,13 +24,13 @@ class Settings(BaseSettings):
     jwt_access_token_minutes: int = 15
     jwt_refresh_token_days: int = 30
     storage_dir: Path = BACKEND_DIR / "storage"
-    pdf_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
-    pdf_max_pages: int = Field(default=200, ge=1, le=1000)
+    pdf_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=20 * 1024 * 1024)
+    pdf_max_pages: int = Field(default=100, ge=1, le=100)
     pdf_processing_timeout_seconds: int = Field(default=30, ge=5, le=120)
     ai_enabled: bool = False
     ai_provider: Literal['openai', 'gemini', 'mock'] = 'openai'
     gemini_api_key: str | None = Field(default=None, repr=False)
-    gemini_chat_model: str = 'gemini-2.5-flash'
+    gemini_chat_model: str = 'gemini-3.5-flash-lite'
     gemini_embed_model: str = 'gemini-embedding-001'
     gemini_embed_dimension: int = Field(default=768, ge=128, le=3072)
     flashcards_enabled: bool = False

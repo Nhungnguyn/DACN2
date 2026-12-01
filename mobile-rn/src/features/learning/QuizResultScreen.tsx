@@ -22,6 +22,7 @@ export default function QuizResultScreen(){
     {result.data?<>
       <View style={ui.card}><Text style={ui.cardTitle}>{result.data.quiz_title}</Text><Text style={ui.title}>{result.data.score}/{result.data.total}</Text><Text style={ui.eyebrow}>{result.data.percentage}% đúng</Text>
         <Text style={ui.muted}>{new Date(result.data.completed_at).toLocaleString()}</Text><Text style={ui.muted}>{result.data.message}</Text>
+        <Text style={ui.muted}>{result.data.score} đúng · {result.data.incorrect_count??result.data.total-result.data.score} {result.data.incorrect_count==null?"sai hoặc bỏ trống":"sai"}{result.data.unanswered_count!=null?` · ${result.data.unanswered_count} bỏ trống`:""}</Text>
       </View>
       <PrimaryButton label={wrongOnly?"Xem tất cả câu":"Chỉ xem câu sai / bỏ trống"} secondary onPress={()=>{setWrongOnly(!wrongOnly);setPractice(false);}}/>
       {result.data.snapshot_available?<PrimaryButton label={practice?"Dừng luyện câu sai":"Tự luyện lại các câu sai"} secondary onPress={togglePractice}/>:null}

@@ -29,11 +29,18 @@ Migration đề xuất `20261130_0002` chỉ thêm ba bảng Flashcard, không s
 
 ```powershell
 cd D:\DACN2\backend
-.\.venv\Scripts\python.exe -m alembic upgrade 20261130_0002
+.\.venv\Scripts\python.exe scripts/upgrade_flashcards_test.py --apply-reviewed-migration
 .\.venv\Scripts\python.exe scripts/check_test_database.py --require-flashcards
 ```
 
 Không chạy các lệnh này trước khi branch test được xác nhận; tuyệt đối không dùng URL production. Migration downgrade bị khóa để tránh xóa dữ liệu học tập.
+
+Script nâng cấp ở trên truyền kết nối TEST đã kiểm tra trực tiếp vào Alembic. Không chạy lệnh Alembic thông thường: `backend/.env` vẫn chứa URL của ứng dụng, không phải URL test. Sau khi kiểm tra Flashcard, áp dụng tiếp migration lộ trình **chỉ trên cùng branch TEST**:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/upgrade_study_plans_test.py --apply-reviewed-migration
+.\.venv\Scripts\python.exe scripts/check_test_database.py --require-study-plans
+```
 
 ## Chạy tests sau khi preflight đạt
 

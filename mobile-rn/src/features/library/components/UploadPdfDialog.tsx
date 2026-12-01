@@ -35,7 +35,7 @@ export function UploadPdfDialog({ onClose, onUploaded }: { onClose: () => void; 
     <RemoteState loading={subjects.loading} error={subjects.error} empty={!subjects.data.length ? "Hãy tạo môn học trước khi tải PDF." : undefined} onRetry={() => void subjects.reload()} />
     {subjects.data.map(subject => <Choice key={subject.id} label={subject.name} active={subject.id === subjectId} disabled={busy} onPress={() => setChosen(subject.id)} />)}
     {subjects.hasMore ? <PrimaryButton label="Tải thêm môn học" secondary disabled={busy} onPress={() => void subjects.loadMore()} /> : null}
-    <Text style={ui.caption}>Chọn PDF có văn bản để đọc và hỏi AI. Giới hạn mặc định: 20 MB, 200 trang. PDF ảnh scan chưa hỗ trợ nhận dạng chữ.</Text>
+    <Text style={ui.caption}>Chọn PDF có văn bản để đọc và hỏi AI. Giới hạn: 20 MB, 100 trang. PDF ảnh scan chưa hỗ trợ nhận dạng chữ.</Text>
     {error ? <Text accessibilityRole="alert" style={ui.error}>{error}</Text> : null}
     <PrimaryButton label={busy ? "Đang tải và kiểm tra PDF…" : "Chọn PDF từ thiết bị"} loading={busy} disabled={!subjectId || !!subjects.error} onPress={() => void upload()} />
     <PrimaryButton label="Đóng" secondary disabled={busy} onPress={onClose} />

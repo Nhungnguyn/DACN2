@@ -26,6 +26,9 @@
     "typescript": "~6.0.3"
   },
   "scripts": {
+    "test": "npm run test:api && npm run test:flashcards && npm run test:study && npm run test:learning && npm run test:ui",
+    "typecheck": "tsc --noEmit",
+    "test:completion:web": "node scripts/browser-completion-test.mjs",
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",

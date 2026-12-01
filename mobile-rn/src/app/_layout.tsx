@@ -54,6 +54,8 @@ function AuthNavigator() {
     >
       <Stack.Protected guard={user !== null}>
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="profile" />
+        <Stack.Screen name="learning/statistics" />
         <Stack.Screen name="subjects/[id]" />
         <Stack.Screen name="documents/[id]" />
         <Stack.Screen name="flashcards/decks/[id]" />

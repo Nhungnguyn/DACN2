@@ -141,5 +141,8 @@ export const authApi = {
       accessToken,
     });
   },
+  updateProfile(accessToken:string,display_name:string){
+    return request<UserProfile>("/auth/me",{method:"PATCH",accessToken,body:{display_name}});
+  },
 };
 

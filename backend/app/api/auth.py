@@ -13,6 +13,7 @@ from app.schemas.auth import (
     RefreshRequest,
     RegisterRequest,
     UserProfileResponse,
+    ProfileUpdate,
 )
 from app.services.auth import (
     EmailAlreadyRegisteredError,
@@ -206,3 +207,16 @@ def current_profile(
 ) -> UserProfileResponse:
     response.headers["Cache-Control"] = "no-store"
     return UserProfileResponse.model_validate(current_user, from_attributes=True)
+
+
+@router.patch("/me",response_model=UserProfileResponse)
+def update_profile(payload:ProfileUpdate,current_user:Annotated[User,Depends(get_current_user)],
+                   session:Annotated[Session,Depends(get_db)],response:Response):
+    # Only the existing display_name field is editable. Email, role, password,
+    # active state and ownership cannot be assigned through profile input.
+    current_user.display_name=payload.display_name
+    session.add(current_user)
+    session.commit()
+    session.refresh(current_user)
+    response.headers["Cache-Control"]="no-store"
+    return UserProfileResponse.model_validate(current_user,from_attributes=True)

@@ -27,6 +27,7 @@ def gemini(monkeypatch):
     monkeypatch.setattr(settings, 'ai_enabled', True)
     monkeypatch.setattr(settings, 'gemini_api_key', 'unit-test-only-key')
     monkeypatch.setattr(settings, 'gemini_embed_dimension', 768)
+    monkeypatch.setattr(settings, 'gemini_chat_model', 'gemini-2.5-flash')
     original = gemini_provider.genai.Client
     calls = []
     options_seen = []

@@ -73,6 +73,11 @@ class UserProfileResponse(BaseModel):
     is_active: bool
 
 
+class ProfileUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid",str_strip_whitespace=True)
+    display_name: str = Field(min_length=1,max_length=100)
+
+
 class AuthResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"

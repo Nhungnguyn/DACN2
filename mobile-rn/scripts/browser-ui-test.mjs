@@ -74,11 +74,12 @@ async function api(req,res,url){
 
 try{
   await mkdir(run,{recursive:true});
+  for(const port of [18111,18117]){const probe=createServer();await new Promise((resolve,reject)=>probe.once("error",reject).listen(port,"127.0.0.1",resolve));await new Promise(resolve=>probe.close(resolve));}
   await writeFile(path.join(run,"ui-fixture.pdf"),"%PDF-1.4\nUI-only picker fixture\n%%EOF");
   server=createServer(async(req,res)=>{try{const url=new URL(req.url,origin);if(url.pathname.startsWith("/api/"))return await api(req,res,url);let target=path.resolve(site,"."+decodeURIComponent(url.pathname));if(target!==site&&!target.startsWith(site+path.sep)){res.writeHead(403).end();return;}let bytes;try{bytes=await readFile(target);}catch{target=path.join(site,"index.html");bytes=await readFile(target);}res.writeHead(200,{"Content-Type":{'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.ico':'image/x-icon','.ttf':'font/ttf'}[path.extname(target)]??'application/octet-stream'}).end(bytes);}catch(error){errors.push(String(error));res.writeHead(500).end();}});
   await new Promise((resolve,reject)=>server.once("error",reject).listen(18111,"127.0.0.1",resolve));
-  chrome=spawn("C:/Program Files/Google/Chrome/Application/chrome.exe",["--headless=new","--remote-debugging-port=18112",`--user-data-dir=${path.join(run,"chrome")}`,"--no-first-run","--disable-default-apps","--disable-background-networking","about:blank"],{windowsHide:true,stdio:"ignore"});
-  const page=await until(async()=>{try{return (await(await fetch("http://127.0.0.1:18112/json/list")).json()).find(p=>p.type==="page");}catch{return null;}},"Chrome");
+  chrome=spawn("C:/Program Files/Google/Chrome/Application/chrome.exe",["--headless=new","--remote-debugging-port=18117",`--user-data-dir=${path.join(run,"chrome")}`,"--no-first-run","--disable-default-apps","--disable-background-networking","about:blank"],{windowsHide:true,stdio:"ignore"});
+  const page=await until(async()=>{try{return (await(await fetch("http://127.0.0.1:18117/json/list")).json()).find(p=>p.type==="page");}catch{return null;}},"Chrome");
   socket=new WebSocket(page.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{socket.addEventListener("open",resolve,{once:true});socket.addEventListener("error",reject,{once:true});});
   socket.addEventListener("message",message=>{const value=JSON.parse(message.data);if(value.id){const callback=pending.get(value.id);pending.delete(value.id);if(value.error)callback?.reject(new Error(value.error.message));else callback?.resolve(value.result);}else{events.push(value);if(value.method==="Runtime.exceptionThrown")errors.push(value.params.exceptionDetails.text);if(value.method==="Network.requestWillBeSent")requests.push(value.params.request.url);}});
   await send("Page.enable");await send("Runtime.enable");await send("Network.enable");await send("Page.setInterceptFileChooserDialog",{enabled:true});

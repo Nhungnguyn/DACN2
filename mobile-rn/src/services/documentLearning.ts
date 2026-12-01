@@ -8,7 +8,7 @@ export type QuizInput={document_id:string;title:string;questions:QuestionInput[]
 export type QuizSummary={id:string;document_id:string;title:string;question_count:number;created_at:string};
 export type QuizExam={quiz:QuizSummary;revision:string;submission_id:string;questions:{id:string;prompt:string;options:string[];source_page:number|null}[]};
 export type QuizSubmission={request_id:string;revision:string;answers:Record<string,number>};
-export type QuizResultSummary={id:string;quiz_id:string;document_id:string;quiz_title:string;score:number;total:number;percentage:number;completed_at:string;snapshot_available:boolean};
+export type QuizResultSummary={id:string;quiz_id:string;document_id:string;quiz_title:string;score:number;total:number;percentage:number;completed_at:string;snapshot_available:boolean;correct_count?:number;wrong_count?:number;incorrect_count?:number|null;unanswered_count?:number|null};
 export type QuizResult=QuizResultSummary & {questions:(QuestionInput & {id:string;selected_index:number|null;is_correct:boolean})[];message:string};
 const call=<T>(token:string,path:string,method:"GET"|"POST"="GET",body?:object)=>request<T>(path,{method,accessToken:token,body,timeoutMs:90000});
 

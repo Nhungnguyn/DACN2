@@ -1,8 +1,9 @@
 import logging
+import hashlib
 import os
 import tempfile
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from fastapi.responses import FileResponse
@@ -115,6 +116,7 @@ def upload_document(subject_id: UUID, file: UploadFile = File(...), user: User =
     final: Path | None = None
     final_created = False
     completed = False
+    digest = hashlib.sha256()
     try:
         with tempfile.NamedTemporaryFile(dir=incoming_directory(), suffix=".pdf", delete=False) as output:
             staging = Path(output.name)
@@ -126,8 +128,20 @@ def upload_document(subject_id: UUID, file: UploadFile = File(...), user: User =
                 if size == len(block) and not block.startswith(b"%PDF-"):
                     raise HTTPException(415, "Nội dung file không có định dạng PDF hợp lệ.")
                 output.write(block)
+                digest.update(block)
         if size == 0:
             raise HTTPException(422, "File PDF trống.")
+        # Stable identity for new uploads: retrying identical bytes in the same
+        # owner's subject returns the existing document/chunks, including after
+        # restart. Legacy documents are never merged or rewritten.
+        document_id=uuid5(NAMESPACE_URL,f"studyai:pdf:{user.id}:{subject_id}:{digest.hexdigest()}")
+        relative=f"{user.id.hex}/{document_id.hex}.pdf"
+        owned_subject(db,subject_id,user.id,lock=True)
+        existing=db.scalar(select(Document).where(Document.id==document_id,Document.user_id==user.id,Document.subject_id==subject_id))
+        if existing is not None:
+            if not document_path(existing.storage_path,user.id).is_file():
+                raise HTTPException(409,"PDF đã có dữ liệu nhưng thiếu file lưu trữ; chưa ghi đè. Cần kiểm tra bộ lưu trữ.")
+            return document_response(db,existing)
         parsed = extract_pdf(staging, settings.pdf_max_pages, settings.pdf_processing_timeout_seconds)
         chunks = prepare_chunks(parsed["pages"])
         # Recheck ownership under a lock after processing, preventing a race with subject deletion.

@@ -150,12 +150,13 @@ def test_summary_quiz_and_result_are_hidden_from_other_account(learning_client):
 def test_ai_quiz_validates_source_and_does_not_auto_save(learning_client,monkeypatch):
     client,db,_,document,*_=learning_client
     chunk=db.scalars(select(DocumentChunk).where(DocumentChunk.document_id==document.id)).first()
-    monkeypatch.setattr(quizzes,"complete_chat",lambda *_:json.dumps({"questions":[{"prompt":"AI Q?","options":["A","B"],"correct_index":0,"explanation":"From source","chunk_id":str(chunk.id)}]}))
-    generated=client.post(f"/documents/{document.id}/quiz-suggestions",json={"page_start":1,"page_end":1,"count":2})
+    monkeypatch.setattr(quizzes,"complete_chat",lambda *_:json.dumps({"questions":[{"prompt":f"AI Q {index}?","options":["A","B","C","D"],"correct_index":0,"explanation":"From source","chunk_id":str(chunk.id)} for index in range(5)]}))
+    generated=client.post(f"/documents/{document.id}/quiz-suggestions",json={"page_start":1,"page_end":1,"count":5})
     assert generated.status_code==200,generated.text
     assert generated.json()["questions"][0]["source_page"]==1
     assert db.scalars(select(Quiz)).all()==[]
-    assert client.post(f"/documents/{document.id}/quiz-suggestions",json={"count":2}).status_code==413
+    long=client.post(f"/documents/{document.id}/quiz-suggestions",json={"count":5})
+    assert long.status_code==200 and long.json()["source_sampled"] is True
     monkeypatch.setattr(quizzes,"complete_chat",lambda *_:json.dumps({"questions":[{"prompt":"Bad","options":["A","B"],"correct_index":0,"explanation":"Fake","chunk_id":str(uuid4())}]}))
     assert client.post(f"/documents/{document.id}/quiz-suggestions",json={"page_start":1,"page_end":1}).status_code==502
 

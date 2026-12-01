@@ -30,6 +30,7 @@ type AuthContextValue = {
   ) => Promise<void>;
   signOut: () => Promise<void>;
   retryRestore: () => Promise<void>;
+  updateProfile: (displayName:string) => Promise<void>;
   runAuthenticated: <T>(operation: (token: string) => Promise<T>) => Promise<T>;
 };
 
@@ -187,6 +188,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
     tokenRef.current = null;
   }, []);
 
+  const updateProfile=useCallback(async(displayName:string)=>{
+    const profile=await runAuthenticated(token=>authApi.updateProfile(token,displayName));
+    setUser(current=>current?.id===profile.id?profile:current);
+  },[runAuthenticated]);
+
   const value = useMemo(
     () => ({
       user,
@@ -197,6 +203,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       signUp,
       signOut,
       retryRestore,
+      updateProfile,
       runAuthenticated,
     }),
     [
@@ -208,6 +215,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       signUp,
       signOut,
       retryRestore,
+      updateProfile,
       runAuthenticated,
     ],
   );

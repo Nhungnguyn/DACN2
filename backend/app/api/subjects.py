@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.api.dependencies import get_current_user, get_db
 from app.models.study import Document, Subject, User
@@ -53,6 +54,10 @@ def delete_subject(subject_id: UUID, user: User = Depends(get_current_user), db:
         raise HTTPException(409, "Môn học còn tài liệu. Hãy xóa tài liệu trước khi xóa môn học.")
     # SQL DELETE lets the deployed foreign-key constraints remain authoritative.
     from sqlalchemy import delete
-    db.execute(delete(Subject).where(Subject.id == subject_id, Subject.user_id == user.id))
-    commit_subject(db)
+    try:
+        db.execute(delete(Subject).where(Subject.id == subject_id, Subject.user_id == user.id))
+        commit_subject(db)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409,"Môn học đang được Flashcard, lộ trình hoặc dữ liệu học tập tham chiếu. Chưa xóa để giữ nguyên dữ liệu liên quan.") from None
     return Response(status_code=204)

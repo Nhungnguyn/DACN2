@@ -57,3 +57,27 @@ def test_postgres_summary_full_text_with_mock_ai_and_persistent_artifact(library
     assert result.status_code==200 and result.json()["status"]=="completed"
     assert client.get(f"/summaries/{job.json()['id']}").json()["sections"][0]["sources"][0]["page_start"]==1
     assert len(list(root.rglob(".summaries/*/*.json")))==1
+
+
+def test_postgres_profile_upload_replay_and_subject_statistics(library_client):
+    """Real PostgreSQL checks, opt-in only; all DB writes roll back."""
+    client,db,root,owner_id=library_client
+    profile=client.patch("/auth/me",json={"display_name":"Updated integration profile"})
+    assert profile.status_code==200
+    assert client.get("/auth/me").json()["display_name"]=="Updated integration profile"
+    assert client.patch("/auth/me",json={"display_name":"Bad","role":"admin"}).status_code==422
+    sid=subject(client)["id"]
+    raw=pdf_bytes()
+    first=client.post(f"/subjects/{sid}/documents",files={"file":("first.pdf",raw,"application/pdf")})
+    replay=client.post(f"/subjects/{sid}/documents",files={"file":("renamed.pdf",raw,"application/pdf")})
+    assert first.status_code==replay.status_code==201
+    assert first.json()["id"]==replay.json()["id"]
+    assert len(list(root.rglob("*.pdf")))==1
+    quiz=client.post("/quizzes",json={"document_id":first.json()["id"],"title":"Statistics integration","questions":[{"prompt":"Q?","options":["A","B","C","D"],"correct_index":0,"source_page":1}]}).json()
+    exam=client.get(f"/quizzes/{quiz['id']}").json()
+    result=client.post(f"/quizzes/{quiz['id']}/submissions",json={"request_id":exam["submission_id"],"revision":exam["revision"],"answers":{}})
+    assert result.status_code==200 and result.json()["unanswered_count"]==1
+    stats=client.get(f"/quiz-statistics?subject_id={sid}")
+    assert stats.status_code==200
+    assert stats.json()["attempt_count"]==1 and stats.json()["total_incorrect"]==1
+    assert stats.json()["subjects"][0]["last_practiced_at"].endswith("Z")

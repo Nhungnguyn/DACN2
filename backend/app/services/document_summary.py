@@ -34,7 +34,7 @@ def scoped_chunks(db,document,user_id,payload):
     if end>document.page_count:
         raise HTTPException(422,"Khoảng trang vượt số trang PDF.")
     rows=db.scalars(select(DocumentChunk).where(DocumentChunk.document_id==document.id,DocumentChunk.user_id==user_id,
-        DocumentChunk.page_start<=end,DocumentChunk.page_end>=start).order_by(DocumentChunk.chunk_index)).all()
+        DocumentChunk.page_start<=end,DocumentChunk.page_end>=start).order_by(DocumentChunk.page_start,DocumentChunk.page_end,DocumentChunk.chunk_index)).all()
     if any(row.page_start<start or row.page_end>end for row in rows):
         raise HTTPException(422,"Có chunk cũ đi qua ranh giới khoảng trang; hãy mở rộng khoảng trang để không tóm tắt nhầm phạm vi.")
     rows=[row for row in rows if row.text.strip()]

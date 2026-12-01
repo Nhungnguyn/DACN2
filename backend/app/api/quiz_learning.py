@@ -7,13 +7,19 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user,get_db
 from app.models.study import User,Quiz,QuizResult
-from app.schemas.document_learning import QuizCreate,QuizExam,QuizGenerate,QuizResultResponse,QuizResultSummary,QuizSubmit,QuizSuggestions,QuizSummary
+from app.schemas.document_learning import QuizCreate,QuizExam,QuizGenerate,QuizResultResponse,QuizResultSummary,QuizSubmit,QuizSuggestions,QuizSummary,QuizStatisticsResponse
 from app.services import quiz_learning as service
 from app.services.library import owned_document
 
 router=APIRouter(tags=["quizzes"])
 Owner=Annotated[User,Depends(get_current_user)]
 Database=Annotated[Session,Depends(get_db)]
+
+
+@router.get("/quiz-statistics",response_model=QuizStatisticsResponse)
+def quiz_statistics(user:Owner,db:Database,subject_id:UUID|None=None):
+    from app.services.quiz_statistics import statistics
+    return statistics(db,user.id,subject_id)
 
 
 @router.get("/quizzes",response_model=list[QuizSummary])

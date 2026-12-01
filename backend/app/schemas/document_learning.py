@@ -86,25 +86,33 @@ class QuizCreate(Input):
 
 
 class QuizGenerate(PageRange):
-    count: int=Field(default=5,ge=1,le=10,strict=True)
+    count: int=Field(default=5,strict=True)
+
+    @model_validator(mode="after")
+    def supported_count(self):
+        if self.count not in (5,10,15):
+            raise ValueError("Chọn 5, 10 hoặc 15 câu hỏi.")
+        return self
 
 
 class AIQuestion(Input):
     prompt: str=Field(min_length=1,max_length=2000)
-    options: list[str]=Field(min_length=2,max_length=6)
+    options: list[str]=Field(min_length=4,max_length=4)
     correct_index: int=Field(ge=0,strict=True)
     explanation: str=Field(min_length=1,max_length=4000)
     chunk_id: UUID
 
 
 class AIQuizBatch(Input):
-    questions: list[AIQuestion]=Field(min_length=1,max_length=10)
+    questions: list[AIQuestion]=Field(min_length=1,max_length=15)
 
 
 class QuizSuggestions(BaseModel):
     document_id: UUID
     questions: list[QuestionInput]
     message: str
+    source_sampled: bool = False
+    source_pages: list[int] = Field(default_factory=list)
 
 
 class QuizSummary(BaseModel):
@@ -151,6 +159,10 @@ class QuizResultResponse(BaseModel):
     percentage: float
     completed_at: datetime
     snapshot_available: bool
+    correct_count: int
+    wrong_count: int
+    incorrect_count: int|None
+    unanswered_count: int|None
     questions: list[ResultQuestion]
     message: str
 
@@ -165,3 +177,29 @@ class QuizResultSummary(BaseModel):
     percentage: float
     completed_at: datetime
     snapshot_available: bool
+    correct_count: int
+    wrong_count: int
+    incorrect_count: int|None
+    unanswered_count: int|None
+
+
+class SubjectQuizStatistics(BaseModel):
+    subject_id: UUID
+    subject_name: str
+    attempt_count: int
+    total_questions: int
+    total_correct: int
+    total_incorrect: int
+    accuracy_percentage: float
+    last_practiced_at: datetime
+
+
+class QuizStatisticsResponse(BaseModel):
+    attempt_count: int
+    total_questions: int
+    total_correct: int
+    total_incorrect: int
+    accuracy_percentage: float|None
+    topics_supported: bool
+    subjects: list[SubjectQuizStatistics]
+    message: str

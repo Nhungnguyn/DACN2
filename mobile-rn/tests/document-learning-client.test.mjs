@@ -73,3 +73,22 @@ test("result history and wrong-answer review use authenticated persisted-result 
   assert.equal(received.at(-1).path,"/quiz-results/result-1?wrong_only=true");
   assert.equal(received.at(-1).auth,"Bearer fixture-token");
 });
+test("full summary execution is bounded, reports progress and never retries failures",async()=>{
+  const initial={id:"job",status:"pending",successful_calls:0,maximum_calls:3};
+  let calls=0;const progress=[];
+  const done=await state.finishSummary(initial,async()=>({...initial,successful_calls:++calls,status:calls===3?"completed":"processing"}),job=>progress.push(job.successful_calls),()=>false);
+  assert.equal(calls,3);assert.equal(done.status,"completed");assert.deepEqual(progress,[1,2,3]);
+  calls=0;
+  await assert.rejects(state.finishSummary(initial,async()=>{calls++;throw new Error("Quota");},()=>{},()=>false),/Quota/);
+  assert.equal(calls,1);
+});
+
+test("summary pause and stale progress prevent extra provider requests",async()=>{
+  const initial={id:"job",status:"pending",successful_calls:0,maximum_calls:5};
+  let calls=0;let stop=false;
+  const paused=await state.finishSummary(initial,async()=>({...initial,successful_calls:++calls,status:"processing"}),()=>{stop=true;},()=>stop);
+  assert.equal(calls,1);assert.equal(paused.successful_calls,1);
+  calls=0;
+  await assert.rejects(state.finishSummary(initial,async()=>{calls++;return initial;},()=>{},()=>false),/khớp/);
+  assert.equal(calls,1);
+});

@@ -42,7 +42,7 @@ export default function SubjectDetailScreen() {
       <View style={[ui.sectionRow,{ flexWrap: "wrap" }]}><Heading title={metadata.data.name} subtitle={metadata.data.description || "Tài liệu và hoạt động học tập của môn học."} /><PrimaryButton label="Sửa môn học" secondary onPress={() => setEditing(true)} disabled={uploading} /></View>
       <Text style={ui.eyebrow}>{metadata.data.document_count} tài liệu · Chỉ bạn có quyền truy cập</Text>
       <PrimaryButton label={uploading ? "Đang tải và kiểm tra PDF…" : "+ Thêm tài liệu PDF"} loading={uploading} onPress={() => void upload()} />
-      <Text style={ui.caption}>Chọn PDF có văn bản. Giới hạn mặc định: 20 MB, 200 trang. Kiểm tra và đọc nội dung có thể mất vài giây.</Text>
+      <Text style={ui.caption}>Chọn PDF có văn bản. Giới hạn: 20 MB, 100 trang. Kiểm tra và đọc nội dung có thể mất vài giây.</Text>
       {notice ? <Text accessibilityLiveRegion="polite" style={ui.link}>{notice}</Text> : null}
       {uploadError ? <Text accessibilityRole="alert" style={ui.error}>{uploadError}</Text> : null}
       <SectionHeading title="Tài liệu môn học" />

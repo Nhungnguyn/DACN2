@@ -56,7 +56,7 @@ export default function HomeScreen() {
       {!activity.loading && !activity.error ? activity.data?.length ? activity.data.slice(0,2).map(item => <Pressable key={item.id} accessibilityRole="button" style={ui.card} onPress={() => router.push({ pathname: "/(tabs)/chat", params: { conversationId: item.id } })}><View style={ui.row}><AppIcon name="chat" /><View style={{ flex: 1 }}><Text style={ui.cardTitle}>{item.title}</Text><Text style={ui.caption}>{item.scope_label}</Text></View><Text style={ui.eyebrow}>→</Text></View></Pressable>) : <Text style={ui.muted}>Chưa có hội thoại. Bạn có thể bắt đầu từ một tài liệu đã chuẩn bị cho AI.</Text> : null}
     </> : null}
     {logoutError ? <Text accessibilityRole="alert" style={ui.error}>{logoutError}</Text> : null}
-    <View style={[ui.sectionRow, { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12 }]}><Text style={[ui.caption,{ flex: 1 }]} numberOfLines={1}>{user?.email}</Text><PrimaryButton label="Đăng xuất" secondary loading={leaving} onPress={() => void logout()} /></View>
+    <View style={[ui.sectionRow, { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 12,flexWrap:"wrap" }]}><Text style={[ui.caption,{ flex: 1 }]} numberOfLines={1}>{user?.email}</Text><PrimaryButton label="Tài khoản" secondary onPress={()=>router.push("/profile")}/><PrimaryButton label="Đăng xuất" secondary loading={leaving} onPress={() => void logout()} /></View>
     {adding ? <SubjectForm onClose={() => setAdding(false)} onSave={async input => { await runAuthenticated(token => libraryApi.createSubject(token,input)); await Promise.all([state.reload(),subjects.reload()]); }} /> : null}
   </StudyScreen>;
 }
