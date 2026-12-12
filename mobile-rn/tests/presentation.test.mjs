@@ -32,3 +32,9 @@ test('technical setup details are not exposed in student-facing remote errors',(
   }
   assert.equal(friendlyError('Email đã được đăng ký.'),'Email đã được đăng ký.');
 });
+
+test('quota, timeout and missing files give guidance without encouraging repeated AI calls',()=>{
+  assert.match(friendlyError('RESOURCE_EXHAUSTED quota'),/không bấm gửi lại/);
+  assert.match(friendlyError('Request timeout'),/kết quả đã lưu/);
+  assert.match(friendlyError('File PDF không còn trong bộ lưu trữ.'),/lịch sử cũ vẫn được giữ/);
+});

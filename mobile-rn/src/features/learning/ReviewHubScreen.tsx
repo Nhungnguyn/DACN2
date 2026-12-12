@@ -19,7 +19,7 @@ export default function ReviewHubScreen() {
   return <StudyScreen>
     <Heading title="Ôn tập" subtitle="Kiểm tra kiến thức, xem lại kết quả và học từ câu trả lời sai." />
     <PrimaryButton label="Thống kê kết quả theo môn học" secondary onPress={()=>router.push("/learning/statistics")}/>
-    <View style={ui.card}><View style={ui.row}><View style={ui.iconTile}><AppIcon name="cards" /></View><View style={{ flex: 1 }}><Text style={ui.cardTitle}>Luyện tập từ PDF</Text><Text style={ui.muted}>Tạo Quiz thủ công hoặc dùng gợi ý AI khi dịch vụ sẵn sàng.</Text></View></View><PrimaryButton label="Chọn tài liệu để tạo Quiz" onPress={() => router.push("/(tabs)/documents")} /></View>
+    <View style={ui.card}><View style={ui.row}><View style={ui.iconTile}><AppIcon name="cards" /></View><View style={{ flex: 1 }}><Text style={ui.cardTitle}>Luyện tập từ PDF</Text><Text style={ui.muted}>Tạo câu hỏi trắc nghiệm từ PDF khi AI sẵn sàng, kiểm tra và chỉnh sửa trước khi lưu.</Text></View></View><PrimaryButton label="Chọn tài liệu để tạo Quiz" onPress={() => router.push("/(tabs)/documents")} /></View>
     <SectionHeading title="Bộ đề của bạn" />
     <RemoteState loading={quizzes.loading} error={quizzes.error} onRetry={() => void quizzes.reload()} />
     {!quizzes.loading && !quizzes.error ? <>

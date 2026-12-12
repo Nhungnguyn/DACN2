@@ -79,6 +79,29 @@ def test_summary_range_errors_and_no_paid_call_when_disabled(learning_client,mon
     assert client.get(f"/summaries/{result['id']}").json()["successful_calls"]==0
 
 
+def test_summary_stale_advance_cannot_consume_next_batch_after_lost_response(learning_client,monkeypatch):
+    client,db,_,document,*_=learning_client
+    calls=[]
+    def complete(messages):
+        calls.append(messages)
+        return summary_completion(messages)
+    monkeypatch.setattr(summaries,'complete_chat',complete)
+    job=client.post(f'/documents/{document.id}/summaries',json={}).json()
+    url=f"/summaries/{job['id']}/advance"
+    payload={'expected_successful_calls':0}
+    first=client.post(url,json=payload)
+    assert first.status_code==200 and first.json()['successful_calls']==1
+    assert client.post(url,json=payload).json()==first.json()
+    assert len(calls)==1
+    assert client.post(url,json={'expected_successful_calls':2}).status_code==409
+    assert len(calls)==1
+    next_batch=client.post(url,json={'expected_successful_calls':1})
+    assert next_batch.status_code==200 and next_batch.json()['successful_calls']==2
+    assert len(calls)==2
+    for bad in (-1,True,'2'):
+        assert client.post(url,json={'expected_successful_calls':bad}).status_code==422
+
+
 def test_summary_rejects_forged_citation_and_preserves_batch_for_explicit_retry(learning_client,monkeypatch):
     client,db,_,document,*_=learning_client
     job=client.post(f"/documents/{document.id}/summaries",json={}).json()

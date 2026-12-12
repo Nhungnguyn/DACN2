@@ -152,10 +152,17 @@ def summarize_call(material,allowed,phase):
         raise AIProviderError("AI trả bản tóm tắt hoặc nguồn không hợp lệ; batch chưa được đánh dấu hoàn tất.",status_code=502) from None
 
 
-def advance_summary(db,user_id,identifier):
+def advance_summary(db,user_id,identifier,expected_successful_calls=None):
     path,_=load(db,user_id,identifier)
     with exclusive(path):
         _,state=load(db,user_id,identifier)
+        if expected_successful_calls is not None:
+            if expected_successful_calls > state['successful_calls']:
+                raise HTTPException(409,'Tiến độ đã gửi không khớp; tải lại bản tóm tắt trước khi tiếp tục.')
+            if expected_successful_calls < state['successful_calls']:
+                # Repeated POST after a lost acknowledgement: return saved progress,
+                # never consume the next AI batch on behalf of a stale client.
+                return response(state)
         if state["status"]=="completed":return response(state)
         if state["model"]!=settings.chat_model or state["api"]!=settings.chat_api:
             raise HTTPException(409,"Mô hình/cấu hình AI đã đổi; tạo bản tóm tắt mới để không trộn kết quả.")

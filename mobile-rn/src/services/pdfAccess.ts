@@ -3,8 +3,10 @@ import { Platform } from "react-native";
 type PdfAction = "open" | "download";
 
 /** Tokens stay in Authorization headers; no public PDF URL or token query string. */
-export async function accessPdf(id: string, action: PdfAction, load: () => Promise<ArrayBuffer>): Promise<void> {
+export async function accessPdf(id: string, action: PdfAction, load: () => Promise<ArrayBuffer>, page?: number): Promise<void> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Mã tài liệu không hợp lệ.");
+  if (page!==undefined && (!Number.isInteger(page)||page<1||page>100)) throw new Error("Trang PDF không hợp lệ.");
+  const filename=`studyai-${id}${page===undefined?"":`-page-${page}`}.pdf`;
   if (Platform.OS === "web") {
     // Open immediately in the user gesture, before awaiting the protected request.
     const popup = action === "open" ? window.open("about:blank", "_blank") : null;
@@ -16,7 +18,7 @@ export async function accessPdf(id: string, action: PdfAction, load: () => Promi
       if (popup) popup.location.replace(url);
       else {
         const link = document.createElement("a");
-        link.href = url; link.download = `studyai-${id}.pdf`;
+        link.href = url; link.download = filename;
         document.body.appendChild(link); link.click(); link.remove();
       }
       setTimeout(() => URL.revokeObjectURL(url), 120000);
@@ -29,7 +31,7 @@ export async function accessPdf(id: string, action: PdfAction, load: () => Promi
   const bytes = await load();
   const folder = new Directory(Paths.cache, "studyai-pdf");
   folder.create({ intermediates: true, idempotent: true });
-  const file = new File(folder, `${id}.pdf`);
+  const file = new File(folder, filename);
   file.write(new Uint8Array(bytes));
-  await Sharing.shareAsync(file.uri, { mimeType: "application/pdf", UTI: "com.adobe.pdf", dialogTitle: "Mở hoặc lưu PDF" });
+  await Sharing.shareAsync(file.uri, { mimeType: "application/pdf", UTI: "com.adobe.pdf", dialogTitle: page===undefined?"Mở hoặc lưu PDF":`Mở trang ${page} của tài liệu nguồn` });
 }

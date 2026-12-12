@@ -41,8 +41,9 @@ test("creating a summary only prepares it; a separate explicit call advances one
   assert.equal(received.length,before+1);
   assert.equal(received.at(-1).path,"/documents/doc-1/summaries");
   assert.deepEqual(received.at(-1).body,{page_start:2,page_end:9});
-  await api.advanceSummary("fixture-token","job-1");
+  await api.advanceSummary("fixture-token","job-1",0);
   assert.equal(received.length,before+2);assert.equal(received.at(-1).path,"/summaries/job-1/advance");
+  assert.deepEqual(received.at(-1).body,{expected_successful_calls:0});
 });
 
 const fixtureExam=()=>({quiz:{id:"quiz-1"},submission_id:"00000000-0000-0000-0000-000000000001",revision:"a".repeat(64),questions:[{id:"q-1",options:["A","B"]}]});
@@ -91,4 +92,14 @@ test("summary pause and stale progress prevent extra provider requests",async()=
   calls=0;
   await assert.rejects(state.finishSummary(initial,async()=>{calls++;return initial;},()=>{},()=>false),/khớp/);
   assert.equal(calls,1);
+});
+
+test("summary continuation passes the saved progress checkpoint on every explicit batch",async()=>{
+  const initial={id:"job",status:"pending",successful_calls:0,maximum_calls:2};
+  const checkpoints=[];
+  await state.finishSummary(initial,async(id,expected)=>{
+    checkpoints.push([id,expected]);
+    return {...initial,successful_calls:expected+1,status:expected===1?"completed":"processing"};
+  },()=>{},()=>false);
+  assert.deepEqual(checkpoints,[["job",0],["job",1]]);
 });

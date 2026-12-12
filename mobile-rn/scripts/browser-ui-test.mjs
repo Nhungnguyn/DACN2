@@ -14,7 +14,7 @@ const origin = "http://127.0.0.1:18111";
 const date = "2026-11-30T10:00:00Z";
 const user = {id:randomUUID(),email:"ui-fixture@example.com",display_name:"Sinh viên thử nghiệm",role:"student",is_active:true};
 const session = {access_token:"isolated-ui-fixture-token",token_type:"bearer",expires_in:3600,refresh_token:null,user};
-const data = { authenticated:false, subjects:[], documents:[], conversations:[], history:new Map(), ai:false, failSubjects:false, delaySubjects:0, asks:0, indexes:0 };
+const data = { authenticated:false, subjects:[], documents:[], conversations:[], history:new Map(), ai:false, failSubjects:false, failHistoryOnce:true, delaySubjects:0, asks:0, indexes:0 };
 const observed = [];
 let server, chrome, socket, commandId=0;
 const pending = new Map(), events = [], errors = [], requests = [];
@@ -58,7 +58,10 @@ async function api(req,res,url){
   if(route.endsWith("/index")){const doc=data.documents.find(d=>d.id===route.split("/")[2]);doc.embedded_chunk_count=doc.chunk_count;data.indexes++;return json(res,{document_id:doc.id,chunk_count:doc.chunk_count,embedded_chunk_count:doc.embedded_chunk_count,embedding_model:"mock-ui-only",embedding_dimensions:768});}
   if(route==="/chat/status")return json(res,{enabled:data.ai,configured:true,embedding_model:"mock-ui-only",embedding_dimensions:768,chat_model:"mock-ui-only",message:"UI fixture"});
   if(route==="/chat/conversations")return json(res,data.conversations);
-  if(/^\/chat\/conversations\/[^/]+$/.test(route))return json(res,data.history.get(route.split("/")[3]));
+  if(/^\/chat\/conversations\/[^/]+$/.test(route)){
+    if(data.failHistoryOnce){data.failHistoryOnce=false;return json(res,{detail:"History GET interrupted after answer was received"},503);}
+    return json(res,data.history.get(route.split("/")[3]));
+  }
   if(route==="/chat/ask"){
     data.asks++;const doc=data.documents.find(d=>d.id===input.document_id)??data.documents[0];
     const id=input.conversation_id??randomUUID();const source={chunk_id:randomUUID(),document_id:doc.id,document_title:doc.title,page_start:1,page_end:1};
@@ -95,7 +98,10 @@ try{
   await waitText("PDF đã được xử lý");assert.equal(data.documents.length,1);await click("Mở tài liệu vừa tải");await waitText("Hỏi AI về tài liệu này");await click("Hỏi AI về tài liệu này");await waitText("AI chưa sẵn sàng");
   assert.equal(await evaluate("(()=>{const e=document.querySelector('[aria-label=\"Câu hỏi cho StudyAI\"]');return e.disabled||e.readOnly;})()"),true);assert.equal(data.asks,0);assert.equal(data.indexes,0);await shot("chat-ai-off-mobile.png");
   data.ai=true;await click("Kiểm tra lại");await waitText("Chuẩn bị PDF cho AI");await click("Chuẩn bị PDF cho AI");await until(()=>evaluate("(()=>{const e=document.querySelector('[aria-label=\"Câu hỏi cho StudyAI\"]');return !e.disabled&&!e.readOnly;})()"),"indexed composer");
-  await fill("Câu hỏi cho StudyAI","Giải thích nội dung trong PDF fixture");await click("Gửi");await waitText("Phản hồi HTTP fixture:");await shot("chat-ready-mobile.png");assert.equal(data.asks,1);assert.equal(data.indexes,1);
+  await fill("Câu hỏi cho StudyAI","Giải thích nội dung trong PDF fixture");await click("Gửi");await waitText("Phản hồi HTTP fixture:");await waitText("Chưa đồng bộ được lịch sử");
+  assert.equal(data.asks,1);await shot("chat-history-interrupted-mobile.png");await click("Tải lại lịch sử");
+  await until(async()=>!(await body()).includes("Tải lại lịch sử"),"history recovered using GET only");
+  await shot("chat-ready-mobile.png");assert.equal(data.asks,1);assert.equal(data.indexes,1);
   await viewport(1440,1000);await shot("chat-ready-desktop.png");
   await click("Ôn tập");await waitText("Tính năng đang được hoàn thiện.");assert.ok(!/migration|schema|database/i.test(await body()));await shot("review-desktop.png");
   for(const route of ["/flashcards","/flashcards/review","/flashcards/history","/flashcards/weaknesses",`/flashcards/decks/${randomUUID()}`,"/study","/study/new",`/study/plans/${randomUUID()}`,`/study/edit/${randomUUID()}`,`/study/tasks/${randomUUID()}`]){

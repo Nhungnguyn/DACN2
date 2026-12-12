@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user,get_db
 from app.models.study import User
-from app.schemas.document_learning import PageRange,SummaryResponse
+from app.schemas.document_learning import PageRange,SummaryResponse,SummaryAdvance
 from app.services import document_summary as service
 
 router=APIRouter(tags=["document summaries"])
@@ -36,5 +36,6 @@ def get(identifier:UUID,user:Owner,db:Database):
 
 
 @router.post("/summaries/{identifier}/advance",response_model=SummaryResponse)
-def advance(identifier:UUID,user:Owner,db:Database):
-    return storage_call(lambda:service.advance_summary(db,user.id,identifier))
+def advance(identifier:UUID,user:Owner,db:Database,payload:SummaryAdvance|None=None):
+    return storage_call(lambda:service.advance_summary(db,user.id,identifier,
+        payload.expected_successful_calls if payload else None))

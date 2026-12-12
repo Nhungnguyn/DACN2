@@ -16,7 +16,7 @@ from app.core.config import settings
 from app.models.study import Conversation, Document, DocumentChunk, Quiz, Subject, User
 from app.schemas.library import ChunkResponse, DocumentResponse, LibraryOverview
 from app.services.library import owned_document, owned_subject
-from app.services.pdf_processing import extract_pdf, prepare_chunks
+from app.services.pdf_processing import extract_pdf, prepare_chunks, pdf_page_bytes
 from app.services.storage import document_path, safe_title, storage_root
 from app.services.document_processing import process_document
 
@@ -211,11 +211,19 @@ def get_chunks(document_id: UUID, limit: int = Query(50, ge=1, le=100), offset: 
 
 
 @router.get("/documents/{document_id}/file")
-def download_document(document_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def download_document(document_id: UUID, page: int | None = Query(None, ge=1, le=100), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     document = owned_document(db, document_id, user.id)
     path = document_path(document.storage_path, user.id)
     if not path.is_file():
         raise HTTPException(404, "File PDF không còn trong bộ lưu trữ.")
+    if page is not None:
+        if document.page_count is not None and page > document.page_count:
+            raise HTTPException(422, "Trang nguồn không nằm trong PDF.")
+        content = pdf_page_bytes(path,page,settings.pdf_max_pages,settings.pdf_max_bytes,settings.pdf_processing_timeout_seconds)
+        return Response(content, media_type='application/pdf', headers={
+            'Content-Disposition': f'inline; filename="studyai-page-{page}.pdf"',
+            'X-StudyAI-Source-Page': str(page), 'X-Content-Type-Options': 'nosniff',
+            'Cache-Control': 'private, no-store'})
     return FileResponse(path, media_type="application/pdf", filename=f"{document.title}.pdf",
         headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 

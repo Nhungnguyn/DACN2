@@ -9,6 +9,7 @@ import { BackLink,Choice,Field } from "../flashcards/components";
 import { Heading,RemoteState,StudyScreen,ui } from "../library/components/LibraryUI";
 import { useRemote } from "../library/hooks/useRemote";
 import { pageRange } from "./learningState";
+import { friendlyError } from "../library/presentation";
 
 export default function QuizCreateScreen(){
   const {documentId,previousId}=useLocalSearchParams<{documentId:string;previousId?:string}>();
@@ -70,7 +71,7 @@ function Creator({documentId,previousId,initial}:{documentId:string;previousId?:
       <PrimaryButton label="Sửa câu hỏi" secondary disabled={busy} onPress={()=>setEditing(index)}/>
       <PrimaryButton label="Bỏ câu khỏi bản nháp" secondary disabled={busy} onPress={()=>setQuestions(items=>items.filter((_,i)=>i!==index))}/>
     </View>)}
-    {error?<Text accessibilityRole="alert" style={ui.error}>{error}</Text>:null}
+    {error?<Text accessibilityRole="alert" style={ui.error}>{friendlyError(error)}</Text>:null}
     <Text style={ui.muted}>{questions.length}/30 câu. Bản nháp chưa lưu; rời màn hình sẽ mất phần chưa lưu.</Text>
     <PrimaryButton label="Lưu bộ đề và mở bài làm" loading={busy} disabled={!questions.length} onPress={()=>void save()}/>
     {editing!==null?<QuestionEditor initial={questions[editing]} onClose={()=>setEditing(null)} onSave={question=>{setQuestions(items=>editing===items.length?[...items,question]:items.map((item,index)=>index===editing?question:item));setEditing(null);}}/>:null}
@@ -84,6 +85,7 @@ function QuestionEditor({initial,onSave,onClose}:{initial?:QuestionInput;onSave:
   const [error,setError]=useState<string|null>(null);
   function save(){
     const values=options.split("\n").map(value=>value.trim()).filter(Boolean);
+    if(initial?.options.length===4&&values.length!==4){setError("Câu hỏi trắc nghiệm này cần đủ 4 đáp án khác nhau. Chưa lưu thay đổi.");return;}
     if(!prompt.trim()||values.length<2||values.length>6||values.some(value=>value.length>1000)||new Set(values.map(value=>value.toLowerCase())).size!==values.length||!/^[1-6]$/.test(correct)||Number(correct)>values.length||(page&&!/^[1-9]\d*$/.test(page))){setError("Cần câu hỏi, 2–6 đáp án khác nhau, số thứ tự đáp án đúng và trang nguồn hợp lệ nếu có.");return;}
     onSave({prompt:prompt.trim(),options:values,correct_index:Number(correct)-1,explanation:explanation.trim()||null,source_page:page?Number(page):null});
   }

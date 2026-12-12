@@ -16,7 +16,7 @@ export const libraryApi = {
   documents: (token: string, subjectId?: string, offset = 0) => request<StudyDocument[]>(`/documents?limit=100&offset=${offset}${subjectId ? `&subject_id=${encodeURIComponent(subjectId)}` : ""}`, { method: "GET", accessToken: token }),
   document: (token: string, id: string) => request<StudyDocument>(`/documents/${id}`, { method: "GET", accessToken: token }),
   processDocument: (token: string, id: string) => request<StudyDocument>(`/documents/${id}/process`, { method: "POST", accessToken: token, timeoutMs: 60000 }),
-  pdf: (token: string, id: string) => request<ArrayBuffer>(`/documents/${id}/file`, { method: "GET", accessToken: token, responseType: "arrayBuffer", timeoutMs: 60000 }),
+  pdf: (token: string, id: string, page?: number) => request<ArrayBuffer>(`/documents/${id}/file${page===undefined?"":`?page=${page}`}`, { method: "GET", accessToken: token, responseType: "arrayBuffer", timeoutMs: 60000 }),
   chunks: (token: string, id: string, offset = 0) => request<DocumentChunk[]>(`/documents/${id}/chunks?limit=50&offset=${offset}`, { method: "GET", accessToken: token }),
   deleteDocument: (token: string, id: string) => request<void>(`/documents/${id}`, { method: "DELETE", accessToken: token }),
   indexDocument: (token: string, id: string) => request<{ document_id: string; chunk_count: number; embedded_chunk_count: number; embedding_model: string; embedding_dimensions: number }>(`/documents/${id}/index`, { method: "POST", accessToken: token, timeoutMs: 90000 }),

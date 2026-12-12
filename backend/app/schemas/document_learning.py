@@ -61,6 +61,10 @@ class SummaryResponse(BaseModel):
     message: str
 
 
+class SummaryAdvance(Input):
+    expected_successful_calls: int = Field(ge=0, strict=True)
+
+
 class QuestionInput(Input):
     model_config=ConfigDict(extra="forbid",str_strip_whitespace=True,from_attributes=True)
     prompt: str=Field(min_length=1,max_length=2000)

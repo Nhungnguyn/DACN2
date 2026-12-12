@@ -44,7 +44,9 @@ def test_postgres_summary_full_text_with_mock_ai_and_persistent_artifact(library
     client,db,root,owner_id=library_client
     monkeypatch.setattr(settings,"ai_enabled",True)
     monkeypatch.setattr(ai_provider,"urlopen",lambda *_,**__:pytest.fail("No real AI network"))
+    calls=[]
     def completion(messages):
+        calls.append(messages)
         material=json.loads(messages[1]["content"])["material"]
         return json.dumps({"points":[{"text":"Mock verified summary","chunk_ids":[piece["id"] for piece in material]}]})
     monkeypatch.setattr(document_summary,"complete_chat",completion)
@@ -53,8 +55,10 @@ def test_postgres_summary_full_text_with_mock_ai_and_persistent_artifact(library
     assert upload.status_code==201
     job=client.post(f"/documents/{upload.json()['id']}/summaries",json={"page_start":1,"page_end":1})
     assert job.status_code==201
-    result=client.post(f"/summaries/{job.json()['id']}/advance")
+    result=client.post(f"/summaries/{job.json()['id']}/advance",json={'expected_successful_calls':0})
     assert result.status_code==200 and result.json()["status"]=="completed"
+    assert client.post(f"/summaries/{job.json()['id']}/advance",json={'expected_successful_calls':0}).json()==result.json()
+    assert len(calls)==1
     assert client.get(f"/summaries/{job.json()['id']}").json()["sections"][0]["sources"][0]["page_start"]==1
     assert len(list(root.rglob(".summaries/*/*.json")))==1
 

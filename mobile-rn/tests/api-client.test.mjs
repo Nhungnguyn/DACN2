@@ -8,13 +8,16 @@ import ts from "typescript";
 
 let server;
 let request;
+let library;
 let seenAuthorization;
+let seenUrl;
 const samplePdf = Buffer.from("%PDF-1.7\nclient transport fixture only\n%%EOF");
 
 before(async () => {
   server = createServer(async (req, res) => {
     seenAuthorization = req.headers.authorization;
-    if (req.url === "/pdf") {
+    seenUrl = req.url;
+    if (req.url === "/pdf" || req.url === "/documents/fixture-document/file?page=2") {
       res.writeHead(200, { "Content-Type": "application/pdf" }).end(samplePdf);
     } else if (req.url === "/expired") {
       res.writeHead(401, { "Content-Type": "application/json" }).end(JSON.stringify({ detail: "Phiên đăng nhập đã hết hạn." }));
@@ -46,12 +49,24 @@ before(async () => {
   });
   await module.evaluate();
   request = module.namespace.request;
+  const librarySource = await readFile(new URL("../src/services/library.ts", import.meta.url), "utf8");
+  const libraryModule = new vm.SourceTextModule(ts.transpileModule(librarySource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText, { context });
+  await libraryModule.link(specifier => { assert.equal(specifier, "./api"); return module; });
+  await libraryModule.evaluate();
+  library = libraryModule.namespace.libraryApi;
 });
 
 after(async () => { if (server) await new Promise(resolve => server.close(resolve)); });
 
 test("protected PDF uses Authorization and preserves binary bytes", async () => {
   const result = await request("/pdf", { method: "GET", accessToken: "test-token-only", responseType: "arrayBuffer" });
+  assert.equal(seenAuthorization, "Bearer test-token-only");
+  assert.deepEqual(Buffer.from(result), samplePdf);
+});
+
+test("citation requests the exact source page and keeps JWT out of its URL", async () => {
+  const result = await library.pdf("test-token-only", "fixture-document", 2);
+  assert.equal(seenUrl, "/documents/fixture-document/file?page=2");
   assert.equal(seenAuthorization, "Bearer test-token-only");
   assert.deepEqual(Buffer.from(result), samplePdf);
 });

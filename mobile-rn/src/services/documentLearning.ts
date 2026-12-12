@@ -16,7 +16,7 @@ export const learningApi={
   summaries:(token:string,documentId:string)=>call<DocumentSummary[]>(token,`/documents/${documentId}/summaries`),
   startSummary:(token:string,documentId:string,range:PageRange)=>call<DocumentSummary>(token,`/documents/${documentId}/summaries`,"POST",range),
   summary:(token:string,id:string)=>call<DocumentSummary>(token,`/summaries/${id}`),
-  advanceSummary:(token:string,id:string)=>call<DocumentSummary>(token,`/summaries/${id}/advance`,"POST"),
+  advanceSummary:(token:string,id:string,expectedCalls?:number)=>call<DocumentSummary>(token,`/summaries/${id}/advance`,"POST",expectedCalls===undefined?undefined:{expected_successful_calls:expectedCalls}),
   quizzes:(token:string,documentId:string,offset=0)=>call<QuizSummary[]>(token,`/quizzes?document_id=${documentId}&limit=50&offset=${offset}`),
   createQuiz:(token:string,input:QuizInput)=>call<QuizSummary>(token,"/quizzes","POST",input),
   reviseQuiz:(token:string,id:string,input:QuizInput)=>call<QuizSummary>(token,`/quizzes/${id}/revisions`,"POST",input),

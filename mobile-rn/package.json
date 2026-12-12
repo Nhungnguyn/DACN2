@@ -3,12 +3,12 @@
   "version": "1.0.0",
   "main": "expo-router/entry",
   "dependencies": {
-    "expo": "~58.1.0",
+    "expo": "~58.1.1",
     "expo-constants": "~58.0.16",
     "expo-document-picker": "~58.0.5",
-    "expo-file-system": "~58.0.15",
+    "expo-file-system": "~58.0.16",
     "expo-linking": "~58.0.17",
-    "expo-router": "~58.0.33",
+    "expo-router": "~58.0.34",
     "expo-secure-store": "~58.0.3",
     "expo-sharing": "~58.0.24",
     "expo-status-bar": "~58.0.5",
@@ -30,6 +30,7 @@
     "typecheck": "tsc --noEmit",
     "test:completion:web": "node scripts/browser-completion-test.mjs",
     "start": "expo start",
+    "start:test": "node scripts/start-test.mjs",
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
@@ -38,7 +39,7 @@
     "test:flashcards": "node --experimental-vm-modules --test tests/flashcard-client.test.mjs",
     "test:study": "node --experimental-vm-modules --test tests/study-plans-client.test.mjs",
     "test:learning": "node --experimental-vm-modules --test tests/document-learning-client.test.mjs",
-    "test:ui": "node --test tests/presentation.test.mjs",
+    "test:ui": "node --test tests/presentation.test.mjs tests/test-launcher.test.mjs tests/chat-state.test.mjs",
     "test:ui:web": "node scripts/browser-ui-test.mjs"
   },
   "private": true

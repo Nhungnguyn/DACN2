@@ -61,7 +61,7 @@ export default function DocumentDetailScreen() {
       <PrimaryButton label="Hỏi AI về tài liệu này" disabled={metadata.data.status !== "ready" || metadata.data.chunk_count === 0} onPress={() => router.push({ pathname: "/(tabs)/chat", params: { documentId: id } })} />
       <PrimaryButton label={Platform.OS === "web" ? "Mở PDF" : "Mở / chia sẻ PDF"} secondary loading={pdfAction === "open"} disabled={pdfAction !== null} onPress={() => void handlePdf("open")} />
       {Platform.OS === "web" ? <PrimaryButton label="Tải PDF" secondary loading={pdfAction === "download"} disabled={pdfAction !== null} onPress={() => void handlePdf("download")} /> : null}
-      {pdfError ? <Text accessibilityRole="alert" style={ui.error}>{pdfError}</Text> : null}
+      {pdfError ? <Text accessibilityRole="alert" style={ui.error}>{friendlyError(pdfError)}</Text> : null}
       <PrimaryButton label="Tóm tắt bằng AI" secondary disabled={metadata.data.status!=="ready"||metadata.data.chunk_count===0} onPress={()=>router.push({pathname:"/learning/summary/[id]",params:{id}})} />
       <PrimaryButton label="Tạo Quiz bằng AI" secondary disabled={metadata.data.status!=="ready"||metadata.data.chunk_count===0} onPress={()=>router.push({pathname:"/learning/create-quiz",params:{documentId:id}})} />
       <PrimaryButton label="Quiz: tạo đề, làm bài và ôn câu sai" secondary onPress={()=>router.push({pathname:"/learning/quizzes/[id]",params:{id}})} />
@@ -69,13 +69,13 @@ export default function DocumentDetailScreen() {
       {metadata.data.chunk_count === 0 ? <>
         <Text style={ui.muted}>Có thể thử trích xuất lại file đã lưu. File scan vẫn cần OCR, hiện chưa hỗ trợ.</Text>
         <PrimaryButton label="Thử xử lý PDF" loading={processing} disabled={indexing} onPress={() => void processPdf()} />
-        {processingError ? <Text accessibilityRole="alert" style={ui.error}>{processingError}</Text> : null}
+        {processingError ? <Text accessibilityRole="alert" style={ui.error}>{friendlyError(processingError)}</Text> : null}
       </> : null}
       {metadata.data.status === "ready" && metadata.data.chunk_count > metadata.data.embedded_chunk_count ? <>
         <Text style={ui.muted}>{metadata.data.embedded_chunk_count}/{metadata.data.chunk_count} đoạn đã có embedding. Việc lập chỉ mục sẽ gửi nội dung PDF đã trích xuất đến dịch vụ AI đã cấu hình.</Text>
-        <Text style={ui.muted}>{aiStatus.error ? friendlyError(aiStatus.error) : aiStatus.loading ? "Đang kiểm tra AI…" : aiStatus.data?.enabled && aiStatus.data.configured ? "Chuẩn bị nội dung sẽ sử dụng quota AI của tài khoản." : "AI chưa sẵn sàng. Bạn vẫn có thể đọc PDF và tạo Quiz thủ công."}</Text>
+        <Text style={ui.muted}>{aiStatus.error ? friendlyError(aiStatus.error) : aiStatus.loading ? "Đang kiểm tra AI…" : aiStatus.data?.enabled && aiStatus.data.configured ? "Chuẩn bị nội dung sẽ sử dụng quota AI của tài khoản." : "AI chưa sẵn sàng. Bạn vẫn có thể đọc PDF và làm các bộ đề đã lưu. Tạo câu hỏi từ PDF cần dịch vụ AI được bật."}</Text>
         <PrimaryButton label="Chuẩn bị tài liệu cho AI" loading={indexing} disabled={!aiStatus.data?.enabled || !aiStatus.data?.configured || !!aiStatus.error || processing} onPress={() => void indexDocument()} />
-        {indexError ? <Text accessibilityRole="alert" style={ui.error}>{indexError}</Text> : null}
+        {indexError ? <Text accessibilityRole="alert" style={ui.error}>{friendlyError(indexError)}</Text> : null}
       </> : null}
       {indexNotice ? <Text accessibilityLiveRegion="polite" style={ui.link}>{indexNotice}</Text> : null}
       <SectionHeading title="Nội dung tài liệu" />

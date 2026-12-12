@@ -15,11 +15,11 @@ export function prepareSubmission(exam:QuizExam,answers:Record<string,number>,re
   return {request_id:requestId,revision:exam.revision,answers:{...answers}};
 }
 
-export async function finishSummary(initial: DocumentSummary, advance: (id: string) => Promise<DocumentSummary>, onProgress: (job: DocumentSummary) => void, shouldStop: () => boolean) {
+export async function finishSummary(initial: DocumentSummary, advance: (id: string, expectedCalls: number) => Promise<DocumentSummary>, onProgress: (job: DocumentSummary) => void, shouldStop: () => boolean) {
   let current = initial;
   const remaining = Math.max(0, initial.maximum_calls - initial.successful_calls);
   for (let step = 0; step < remaining && current.status !== "completed" && !shouldStop(); step++) {
-    const next = await advance(current.id);
+    const next = await advance(current.id, current.successful_calls);
     if (next.id !== current.id || next.maximum_calls !== initial.maximum_calls || next.successful_calls !== current.successful_calls + 1 || next.successful_calls > initial.maximum_calls) {
       throw new Error("Tiến độ tóm tắt không khớp. Hãy tải lại trạng thái trước khi tiếp tục.");
     }

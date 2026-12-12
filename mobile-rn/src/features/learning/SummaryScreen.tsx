@@ -9,6 +9,7 @@ import { BackLink,Choice,Field } from "../flashcards/components";
 import { Heading,RemoteState,StudyScreen,ui } from "../library/components/LibraryUI";
 import { useRemote } from "../library/hooks/useRemote";
 import { finishSummary,pageRange } from "./learningState";
+import { friendlyError } from "../library/presentation";
 
 export default function SummaryScreen(){
   const {id}=useLocalSearchParams<{id:string}>();
@@ -35,14 +36,14 @@ export default function SummaryScreen(){
   async function finish(){
     if(!job||flight.current)return;
     setConfirm(false);flight.current=true;stop.current=false;setBusy(true);setError(null);
-    try{setJob(await finishSummary(job,identifier=>runAuthenticated(token=>learningApi.advanceSummary(token,identifier)),setJob,()=>stop.current));await previous.reload();}
+    try{setJob(await finishSummary(job,(identifier,expected)=>runAuthenticated(token=>learningApi.advanceSummary(token,identifier,expected)),setJob,()=>stop.current));await previous.reload();}
     catch(reason){setError(reason instanceof Error?reason.message:"Chưa hoàn tất tóm tắt. Không tự thử lại.");try{setJob(await runAuthenticated(token=>learningApi.summary(token,job.id)));}catch{/* GET only; never retry AI automatically. */}}
     finally{flight.current=false;setBusy(false);}
   }
   async function advance(){
     if(!job||flight.current)return;
     const identifier=job.id;flight.current=true;setBusy(true);setError(null);
-    try{setJob(await runAuthenticated(token=>learningApi.advanceSummary(token,identifier)));await previous.reload();}
+    try{setJob(await runAuthenticated(token=>learningApi.advanceSummary(token,identifier,job.successful_calls)));await previous.reload();}
     catch(reason){
       setError(reason instanceof Error?reason.message:"Lỗi xử lý batch. Kiểm tra trạng thái trước khi thử lại.");
       try{setJob(await runAuthenticated(token=>learningApi.summary(token,identifier)));}catch{/* Keep last known job; never auto retry paid request. */}
@@ -59,13 +60,13 @@ export default function SummaryScreen(){
     </View>
     <RemoteState loading={status.loading} error={status.error} onRetry={()=>void status.reload()}/>
     {status.data?<Text style={ui.muted}>{aiReady ? "AI đã sẵn sàng. Bạn chủ động xử lý từng phần và kiểm tra nguồn trong PDF." : "AI chưa sẵn sàng. Bạn có thể chọn phạm vi trước và quay lại khi dịch vụ khả dụng."}</Text>:null}
-    {error?<Text accessibilityRole="alert" style={ui.error}>{error}</Text>:null}
+    {error?<Text accessibilityRole="alert" style={ui.error}>{friendlyError(error)}</Text>:null}
     {job?<View style={ui.card}>
       <Heading title={job.document_title} subtitle={`Trang ${job.page_start}–${job.page_end} · ${job.model}`}/>
       <Text style={ui.eyebrow}>{job.status==="completed"?"Đã có bản tóm tắt cuối":"Chưa hoàn tất"} · {job.phase} · đã đọc {job.completed_batches}/{job.total_batches} batch</Text>
       <Text style={ui.muted}>{job.successful_calls} lời gọi thành công / tối đa dự kiến {job.maximum_calls}. Số lần lỗi/timeout có thể vẫn bị nhà cung cấp tính phí.</Text>
       {job.pages_without_text.length?<Text style={ui.error}>Không có text trích xuất ở trang: {job.pages_without_text.join(", ")}. Chưa OCR các trang này.</Text>:null}
-      {job.error?<Text style={ui.error}>{job.error}</Text>:null}
+      {job.error?<Text style={ui.error}>{friendlyError(job.error)}</Text>:null}
       {job.status!=="completed"?<><PrimaryButton label={busy?"Đang tóm tắt…":"Tạo / tiếp tục bản tóm tắt"} loading={busy} disabled={!aiReady} onPress={()=>setConfirm(true)}/>{busy?<PrimaryButton label="Tạm dừng sau phần hiện tại" secondary onPress={()=>{stop.current=true;}}/>:<PrimaryButton label="Chỉ xử lý một phần AI" secondary disabled={!aiReady} onPress={()=>void advance()}/>}</>:null}
       <Text style={ui.muted}>{job.message}</Text>
       {job.sections.map((section,index)=><View key={index} style={ui.card}><Text selectable style={ui.cardTitle}>{section.text}</Text>
