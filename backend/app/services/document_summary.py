@@ -117,18 +117,23 @@ def response(state):
         "message":"Tóm tắt bao phủ toàn bộ văn bản trích xuất trong phạm vi đã chọn qua map/reduce; không phải truy xuất top-k. Trang không có text không được OCR. Mỗi lần bấm tiếp xử lý tối đa một lời gọi AI; chỉ kết quả completed là bản tổng hợp cuối."}
 
 
+def maximum_calls(batch_count):
+    total = batch_count
+    while batch_count > 1:
+        batch_count = (batch_count + REDUCE_GROUP - 1) // REDUCE_GROUP
+        total += batch_count
+    return total
+
+
 def start_summary(db,user_id,document_id,payload):
     document=owned_document(db,document_id,user_id)
     start,end,rows=scoped_chunks(db,document,user_id,payload)
     batches=split_batches(rows)
     text_pages=sorted({page for row in rows for page in range(row.page_start,row.page_end+1)})
-    reductions=0;count=len(batches)
-    while count>1:
-        count=(count+REDUCE_GROUP-1)//REDUCE_GROUP;reductions+=count
     state={"id":str(uuid4()),"user_id":str(user_id),"document_id":str(document.id),"document_title":document.title,
         "page_start":start,"page_end":end,"text_pages":text_pages,"pages_without_text":[page for page in range(start,end+1) if page not in text_pages],
         "status":"pending","phase":"map","completed_batches":0,"total_batches":len(batches),"successful_calls":0,
-        "maximum_calls":len(batches)+reductions,"model":settings.chat_model,"api":settings.chat_api,
+        "maximum_calls":maximum_calls(len(batches)),"model":settings.chat_model,"api":settings.chat_api,
         "batches":batches,"notes":[],"next_notes":[],"reduce_cursor":0,"final":[],"error":None,
         "sources":{str(row.id):{"chunk_id":str(row.id),"page_start":row.page_start,"page_end":row.page_end} for row in rows}}
     save(artifact_path(user_id,state["id"]),state)

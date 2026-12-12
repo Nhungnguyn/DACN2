@@ -32,11 +32,11 @@ import {
   EmptyState,
   Heading,
   RemoteState,
-  StudyScreen,
   ui,
 } from "../library/components/LibraryUI";
 import { useRemote, useRemoteList } from "../library/hooks/useRemote";
-import { receivedChatTurn } from "./chatState";
+import { useDemoIndex } from "../library/hooks/useDemoIndex";
+import { isQuizRequest, receivedChatTurn } from "./chatState";
 
 type ScopeKind = "subject" | "document";
 
@@ -52,7 +52,7 @@ export default function ChatScreen() {
   const aiStatus = useRemote(useCallback(
     () => runAuthenticated(token => chatApi.status(token)), [runAuthenticated],
   ));
-  const aiReady = !!aiStatus.data?.enabled && !!aiStatus.data?.configured && !aiStatus.error;
+  const aiReady = !aiStatus.loading && !aiStatus.error && !!aiStatus.data?.enabled && !!aiStatus.data.configured;
   const requestGeneration = useRef(0);
   const subjects = useRemoteList(
     useCallback(
@@ -114,11 +114,39 @@ export default function ChatScreen() {
   const needsIndexing = scopedDocuments.some(item => item.status === "ready" && item.chunk_count > item.embedded_chunk_count);
   const sourceReady = scopedDocuments.some(item => item.status === "ready" && item.chunk_count > 0) && !needsIndexing
     && !(scopeKind === "subject" && (subjectDocuments.loading || !!subjectDocuments.error));
-  const canAsk = aiReady && !unsyncedHistoryId && (activeConversationId ? !!history && !opening : sourceReady);
   const conversationMeta = conversations.data.find(item => item.id === activeConversationId);
+  const quizDocumentId = activeConversationId
+    ? conversationMeta?.scope_type === "document" ? conversationMeta.scope_id : undefined
+    : scopeKind === "document" ? selectedDocument?.id : undefined;
+  const automatic = !!aiStatus.data?.automatic_indexing;
+  const demo = useDemoIndex(automatic ? quizDocumentId : undefined);
+  const demoNeedsIndex = !!demo.job && demo.job.embedded_chunk_count < demo.job.chunk_count;
+  const availableSource = automatic ? demo.job?.status === "completed" && demo.job.can_chat !== false && !demo.error : sourceReady;
+  const canAsk = aiReady && !unsyncedHistoryId && (activeConversationId
+    ? !!history && !opening && (!automatic || availableSource) : availableSource);
   const sourceLabel = activeConversationId ? conversationMeta?.scope_label ?? "Hội thoại đã lưu"
     : scopeKind === "subject" ? selectedSubject?.name : selectedDocument?.title;
   const noDocuments = !documents.loading && !documents.error && !linkedDocument.loading && !linkedDocument.error && availableDocuments.length === 0;
+  const emptyChat = noDocuments && !history && !opening;
+
+  let sendHint = "";
+  if (sending) sendHint = "Đang gửi câu hỏi. Bạn vẫn có thể soạn câu tiếp theo.";
+  else if (aiStatus.loading) sendHint = "Đang kiểm tra trạng thái AI…";
+  else if (aiStatus.error) sendHint = "Không kiểm tra được trạng thái AI. Kiểm tra kết nối đến máy chủ StudyAI rồi thử lại.";
+  else if (!aiStatus.data?.enabled) sendHint = "AI đang tắt trên máy chủ StudyAI. Hãy liên hệ người quản lý hệ thống.";
+  else if (!aiStatus.data.configured) sendHint = "Máy chủ StudyAI chưa cấu hình AI. Hãy liên hệ người quản lý hệ thống.";
+  else if (indexing) sendHint = "Đang lập chỉ mục PDF. Bạn có thể gửi khi quá trình hoàn tất.";
+  else if (opening) sendHint = "Đang mở hội thoại…";
+  else if (unsyncedHistoryId) sendHint = "Hãy chọn Tải lại lịch sử trước khi gửi câu hỏi tiếp theo.";
+  else if (automatic && !quizDocumentId) sendHint = "Gemini DEMO cần một PDF. Hãy chọn Đổi → Theo tài liệu.";
+  else if (automatic && demo.error) sendHint = demo.error;
+  else if (automatic && demo.loading) sendHint = "Đang kiểm tra trạng thái AI cho PDF…";
+  else if (automatic && demo.job && (demoNeedsIndex ? demo.job.can_index === false : demo.job.can_chat === false)) sendHint = "Ngân sách Gemini đã hết hoặc đang dừng. Hãy kiểm tra lại trạng thái PDF.";
+  else if (automatic && demoNeedsIndex) sendHint = "PDF chưa lập chỉ mục xong. Hãy chuẩn bị PDF trước khi gửi.";
+  else if (!activeConversationId && scopeKind === "subject" && subjectDocuments.loading) sendHint = "Đang tải tài liệu của môn học…";
+  else if (!activeConversationId && scopeKind === "subject" && subjectDocuments.error) sendHint = "Không tải được tài liệu của môn học. Hãy thử tải lại.";
+  else if (!automatic && !activeConversationId && needsIndexing) sendHint = "PDF chưa được lập chỉ mục. Hãy chọn Chuẩn bị PDF cho AI.";
+  else if (!canAsk) sendHint = "Hãy chọn môn học có PDF đã xử lý hoặc chọn một PDF có văn bản để gửi câu hỏi.";
 
   const openConversation = useCallback(async (id: string) => {
     if (sending || indexing) return;
@@ -150,9 +178,25 @@ export default function ChatScreen() {
     setNotice(null);
   }, [sending,indexing]);
 
+  function openQuizCreator() {
+    if (!quizDocumentId) {
+      setError("Hãy chọn Theo tài liệu và chọn một PDF để tạo Quiz.");
+      setSourcePicker(true);
+      return;
+    }
+    setError(null);
+    router.push({ pathname: "/learning/create-quiz", params: { documentId: quizDocumentId } });
+  }
+
   async function sendQuestion() {
-    const text = question.trim();
+    const submittedDraft = question;
+    const text = submittedDraft.trim();
     if (!text || sending || opening || indexing || !canAsk) return;
+    if (isQuizRequest(text)) {
+      openQuizCreator();
+      if (quizDocumentId) setQuestion("");
+      return;
+    }
     if (!activeConversationId && !(scopeKind === "subject" ? subjectId : documentId)) {
       setError("Hãy chọn một môn học hoặc tài liệu trước khi hỏi.");
       return;
@@ -167,7 +211,7 @@ export default function ChatScreen() {
           ? { question: text, subject_id: subjectId! }
           : { question: text, document_id: documentId! };
       const result = await runAuthenticated(token => chatApi.ask(token, input));
-      setQuestion("");
+      setQuestion(current => current === submittedDraft ? "" : current);
       setActiveConversationId(result.conversation_id);
       setHistory(previous => receivedChatTurn(previous, text, result));
       try {
@@ -183,6 +227,7 @@ export default function ChatScreen() {
       setError(reason instanceof Error ? reason.message : "AI chưa thể trả lời.");
     } finally {
       setSending(false);
+      if (automatic) demo.reload();
     }
   }
 
@@ -217,9 +262,7 @@ export default function ChatScreen() {
       let total = 0;
       for (let index = 0; index < pending.length; index += 1) {
         setNotice(`Đang lập chỉ mục PDF ${index + 1}/${pending.length}…`);
-        const result = await runAuthenticated(token =>
-          libraryApi.indexDocument(token, pending[index].id),
-        );
+        const result = await runAuthenticated(token => libraryApi.indexDocument(token, pending[index].id));
         prepared += result.embedded_chunk_count;
         total += result.chunk_count;
         setNotice(`Đã chuẩn bị ${prepared}/${total} đoạn trong ${index + 1}/${pending.length} PDF.`);
@@ -230,6 +273,7 @@ export default function ChatScreen() {
         : `Đã chuẩn bị ${prepared}/${total} đoạn. Tài liệu chưa hoàn tất; kiểm tra quota trước khi chọn chuẩn bị tiếp.`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Không thể lập chỉ mục PDF.");
+      await Promise.all([documents.reload(), subjectDocuments.reload(), linkedDocument.reload()]);
     } finally {
       setIndexing(false);
     }
@@ -262,26 +306,23 @@ export default function ChatScreen() {
     }
   }, [params.documentId,startNewConversation,sending,indexing]);
 
-  if (noDocuments && !history && !opening) return <StudyScreen>
-    <Heading title="AI Chat" subtitle="Hiểu bài hơn từ tài liệu của chính bạn." />
-    <EmptyState icon="chat" title="Thêm PDF để bắt đầu hỏi đáp" message="Chọn hoặc tạo môn học, tải PDF rồi chuẩn bị tài liệu cho AI. Câu trả lời sẽ đi kèm nguồn khi tìm được trong PDF." action="Thêm tài liệu PDF" onPress={() => router.push("/(tabs)/documents")} />
-    {conversations.data.length ? <PrimaryButton label="Mở hội thoại đã lưu" secondary onPress={() => setHistoryPicker(true)} /> : null}
-    {historyPicker ? <Modal visible transparent animationType="fade" onRequestClose={() => setHistoryPicker(false)}><View style={ui.overlay}><View style={ui.dialog}><Heading title="Hội thoại đã lưu" /><ScrollView>{conversations.data.map(item => <Pressable key={item.id} accessibilityRole="button" style={ui.textButton} onPress={() => { setHistoryPicker(false); void openConversation(item.id); }}><Text style={ui.cardTitle}>{item.title}</Text></Pressable>)}</ScrollView><PrimaryButton label="Đóng" secondary onPress={() => setHistoryPicker(false)} /></View></View></Modal> : null}
-  </StudyScreen>;
-
   return <SafeAreaView style={ui.screen} edges={["top","left","right"]}><KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}><View style={styles.shell}>
     <View style={styles.header}><AppBrand /><View style={ui.sectionRow}><Heading title="AI Chat" /><View style={ui.row}><Pressable accessibilityRole="button" accessibilityLabel="Lịch sử hội thoại" style={styles.iconButton} onPress={() => setHistoryPicker(true)}><AppIcon name="clock" /></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Hội thoại mới" disabled={sending || indexing || opening} style={styles.iconButton} onPress={startNewConversation}><AppIcon name="plus" /></Pressable></View></View>
       <Pressable accessibilityRole="button" accessibilityLabel="Chọn nguồn hỏi AI" disabled={sending || indexing || opening} onPress={() => setSourcePicker(true)} style={styles.sourceButton}><AppIcon name={scopeKind === "subject" ? "book" : "file"} /><View style={{ flex: 1 }}><Text style={ui.caption}>NGUỒN HỌC TẬP</Text><Text numberOfLines={1} style={ui.cardTitle}>{sourceLabel ?? "Chọn môn học hoặc tài liệu"}</Text></View><Text style={ui.eyebrow}>Đổi</Text></Pressable>
     </View>
     <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={styles.messages} onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })}>
+      {emptyChat ? <EmptyState icon="chat" title="Thêm PDF để bắt đầu hỏi đáp" message="Tải PDF có văn bản lên một môn học, sau đó chuẩn bị tài liệu cho AI." action="Thêm tài liệu PDF" onPress={() => router.push("/(tabs)/documents")} /> : null}
       <RemoteState loading={documents.loading || linkedDocument.loading} error={documents.error ?? linkedDocument.error} onRetry={() => { void documents.reload(); void linkedDocument.reload(); }} />
-      <RemoteState loading={aiStatus.loading} error={aiStatus.error} onRetry={() => void aiStatus.reload()} />
-      {!aiStatus.loading && !aiStatus.error && !aiReady ? <View style={[ui.card,{ backgroundColor: colors.warningSoft }]}><Text style={ui.cardTitle}>AI chưa sẵn sàng</Text><Text style={ui.muted}>Bạn vẫn có thể đọc PDF và xem hội thoại đã lưu. Hỏi đáp sẽ khả dụng khi dịch vụ AI được bật và cấu hình đầy đủ.</Text><PrimaryButton label="Kiểm tra lại" secondary onPress={() => void aiStatus.reload()} /></View> : null}
       {!activeConversationId && scopeKind === "subject" ? <RemoteState loading={subjectDocuments.loading} error={subjectDocuments.error} onRetry={() => void subjectDocuments.reload()} /> : null}
-      {!activeConversationId && needsIndexing ? <View style={ui.card}><Badge label="Cần chuẩn bị tài liệu" tone="pending" /><Text style={ui.muted}>AI cần đọc nội dung PDF trước khi trả lời. Thao tác này gửi văn bản đến dịch vụ AI và sử dụng quota của tài khoản.</Text><PrimaryButton label="Chuẩn bị PDF cho AI" disabled={!aiReady || sending || opening} loading={indexing} onPress={() => void prepareEmbeddings()} /></View> : null}
-      {!activeConversationId && !needsIndexing && !sourceReady && !documents.loading && !subjectDocuments.loading ? <View style={ui.card}><Text style={ui.muted}>Nguồn đang chọn chưa có văn bản sẵn sàng. Hãy chọn PDF đã xử lý hoặc thêm tài liệu cho môn này.</Text><PrimaryButton label="Đến thư viện PDF" secondary onPress={() => router.push("/(tabs)/documents")} /></View> : null}
+      {automatic && demoNeedsIndex ? <View style={ui.card}>
+        <Text accessibilityLiveRegion="polite" style={ui.muted}>{demo.job?.embedded_chunk_count}/{demo.job?.chunk_count} đoạn đã lập chỉ mục.{demo.job?.status === "waiting" ? " Đang chờ hạn mức theo phút." : ""}</Text>
+        {demo.job?.error ? <Text accessibilityRole="alert" style={ui.error}>{demo.job.error}</Text> : null}
+        <PrimaryButton label="Chuẩn bị PDF cho AI" disabled={!aiReady || !!demo.error || demo.job?.can_index === false} loading={demo.running} onPress={() => void demo.start()} />
+      </View> : null}
+      {!automatic && !activeConversationId && needsIndexing ? <View style={ui.card}><Badge label="Cần chuẩn bị tài liệu" tone="pending" /><Text style={ui.muted}>AI cần đọc nội dung PDF trước khi trả lời. Thao tác này gửi văn bản đến dịch vụ AI và sử dụng quota của tài khoản.</Text><PrimaryButton label="Chuẩn bị PDF cho AI" disabled={!aiReady || sending || opening} loading={indexing} onPress={() => void prepareEmbeddings()} /></View> : null}
+      {!emptyChat && !activeConversationId && !needsIndexing && !sourceReady && !documents.loading && !subjectDocuments.loading ? <View style={ui.card}><Text style={ui.muted}>Nguồn đang chọn chưa có văn bản sẵn sàng. Hãy chọn PDF đã xử lý hoặc thêm tài liệu cho môn này.</Text><PrimaryButton label="Đến thư viện PDF" secondary onPress={() => router.push("/(tabs)/documents")} /></View> : null}
       {opening ? <View style={ui.state}><ActivityIndicator color={colors.primary} /><Text style={ui.muted}>Đang mở hội thoại…</Text></View> : null}
-      {!history && !opening && !documents.loading ? <View style={styles.welcome}><View style={ui.iconTile}><AppIcon name="chat" /></View><Text style={ui.sectionTitle}>Bạn muốn hiểu rõ phần nào?</Text><Text style={[ui.muted,{ textAlign: "center", maxWidth: 400 }]}>Đặt câu hỏi dựa trên tài liệu đang chọn. StudyAI chỉ dẫn nguồn khi tìm được nội dung phù hợp.</Text>{["Giải thích các khái niệm chính trong tài liệu", "Các ý quan trọng cần ghi nhớ là gì?"].map(prompt => <Pressable key={prompt} accessibilityRole="button" disabled={!canAsk} onPress={() => setQuestion(prompt)} style={[styles.prompt, !canAsk && { opacity: 0.5 }]}><Text style={ui.muted}>{prompt}</Text><Text style={ui.eyebrow}>→</Text></Pressable>)}</View> : null}
+      {!emptyChat && !history && !opening && !documents.loading ? <View style={styles.welcome}><View style={ui.iconTile}><AppIcon name="chat" /></View><Text style={ui.sectionTitle}>Bạn muốn hiểu rõ phần nào?</Text><Text style={[ui.muted,{ textAlign: "center", maxWidth: 400 }]}>Đặt câu hỏi dựa trên tài liệu đang chọn. StudyAI chỉ dẫn nguồn khi tìm được nội dung phù hợp.</Text>{["Giải thích các khái niệm chính trong tài liệu", "Các ý quan trọng cần ghi nhớ là gì?"].map(prompt => <Pressable key={prompt} accessibilityRole="button" disabled={!canAsk} onPress={() => setQuestion(prompt)} style={[styles.prompt, !canAsk && { opacity: 0.5 }]}><Text style={ui.muted}>{prompt}</Text><Text style={ui.eyebrow}>→</Text></Pressable>)}</View> : null}
       {history?.messages.map(message => <View key={message.id} style={[styles.message,{ alignSelf: message.role === "user" ? "flex-end" : "flex-start", backgroundColor: message.role === "user" ? colors.primary : colors.surface, borderColor: message.role === "user" ? colors.primary : colors.border }]}><Text style={[ui.eyebrow, message.role === "user" && { color: "#EAF4EE" }]}>{message.role === "user" ? "Bạn" : "StudyAI"}</Text><Text selectable style={{ color: message.role === "user" ? colors.surface : colors.text, fontSize: 15, lineHeight: 24 }}>{message.content}</Text>
         {message.sources.map(source => <Pressable key={source.chunk_id} accessibilityRole="button" accessibilityLabel={`Mở nguồn ${source.document_title}, trang ${source.page_start}`} disabled={openingCitation !== null} style={styles.citation} onPress={() => void openCitation(source)}><Text style={ui.eyebrow}>{openingCitation === source.chunk_id ? "Đang mở trang nguồn…" : `${source.document_title} · trang ${source.page_start === source.page_end ? source.page_start : `${source.page_start}–${source.page_end}`} →`}</Text></Pressable>)}
       </View>)}
@@ -290,7 +331,16 @@ export default function ChatScreen() {
       {notice ? <Text accessibilityLiveRegion="polite" style={ui.eyebrow}>{notice}</Text> : null}
       {unsyncedHistoryId ? <PrimaryButton label="Tải lại lịch sử" secondary loading={opening} disabled={sending || indexing} onPress={() => void openConversation(unsyncedHistoryId)} /> : null}
     </ScrollView>
-    <View style={styles.composer}><View style={styles.inputRow}><TextInput accessibilityLabel="Câu hỏi cho StudyAI" value={question} onChangeText={setQuestion} placeholder={canAsk ? "Hỏi về nội dung tài liệu…" : "Chọn nguồn và chuẩn bị AI để đặt câu hỏi"} placeholderTextColor={colors.muted} multiline maxLength={4000} editable={canAsk && !sending && !indexing} style={styles.input} /><View style={{ justifyContent: "flex-end" }}><PrimaryButton label="Gửi" loading={sending} disabled={!question.trim() || !canAsk || indexing || opening} onPress={() => void sendQuestion()} /></View></View><Text style={[ui.caption,{ textAlign: "center" }]}>Đối chiếu câu trả lời với tài liệu và trang nguồn.</Text></View>
+    <View style={styles.composer}>
+      {quizDocumentId && (!automatic || (demo.job && !demo.error)) ? <Pressable accessibilityRole="button" disabled={sending || opening || indexing} onPress={openQuizCreator} style={ui.textButton}><Text style={ui.eyebrow}>Tạo Quiz bằng AI</Text></Pressable> : null}
+      <View style={styles.inputRow}>
+        <TextInput accessibilityLabel="Câu hỏi cho StudyAI" value={question} onChangeText={setQuestion} placeholder="Soạn câu hỏi về nội dung tài liệu…" placeholderTextColor={colors.muted} multiline maxLength={4000} style={styles.input} />
+        <PrimaryButton label="Gửi" loading={sending} disabled={!question.trim() || !canAsk || indexing || opening} onPress={() => void sendQuestion()} />
+      </View>
+      <Text accessibilityLiveRegion="polite" style={ui.caption}>{sendHint || "Đối chiếu câu trả lời với tài liệu và trang nguồn."}</Text>
+      {automatic && (demo.error || demo.job?.can_chat === false) ? <Pressable accessibilityRole="button" style={ui.textButton} onPress={demo.reload}><Text style={ui.eyebrow}>Kiểm tra lại PDF</Text></Pressable> : null}
+      {!aiStatus.loading && !aiReady ? <Pressable accessibilityRole="button" style={ui.textButton} onPress={() => void aiStatus.reload()}><Text style={ui.eyebrow}>Kiểm tra lại AI</Text></Pressable> : null}
+    </View>
     {sourcePicker ? <Modal visible transparent animationType="fade" onRequestClose={() => setSourcePicker(false)}><View style={ui.overlay}><View style={ui.dialog}><Heading title="Chọn nguồn học tập" /><View style={ui.row}>{(["subject","document"] as const).map(kind => <Pressable key={kind} accessibilityRole="button" accessibilityState={{ selected: scopeKind === kind }} style={[styles.segment, scopeKind === kind && { backgroundColor: colors.primarySoft, borderColor: colors.primary }]} onPress={() => { startNewConversation(); setScopeKind(kind); setSourceQuery(""); }}><Text style={ui.eyebrow}>{kind === "subject" ? "Theo môn học" : "Theo tài liệu"}</Text></Pressable>)}</View>
       <TextInput accessibilityLabel="Tìm nguồn học tập" placeholder="Tìm tên nguồn…" value={sourceQuery} onChangeText={setSourceQuery} style={ui.search} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8 }}><RemoteState loading={scopeKind === "subject" ? subjects.loading : documents.loading} error={scopeKind === "subject" ? subjects.error : documents.error} onRetry={() => { void subjects.reload(); void documents.reload(); }} />

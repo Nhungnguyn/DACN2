@@ -47,8 +47,11 @@ def conversation_scope(db: Session, conversation: Conversation) -> RetrievalScop
             kind = metadata["kind"]
             identifier = UUID(metadata["id"])
             if kind in {"subject", "document"}:
-                return RetrievalScope(kind=kind, identifier=identifier)
-        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+                document_ids = metadata.get("document_ids")
+                if document_ids is not None and (not isinstance(document_ids, list) or not document_ids or kind != "subject"):
+                    raise ValueError("Invalid stored document scope")
+                return RetrievalScope(kind, identifier, None if document_ids is None else tuple(UUID(item) for item in document_ids))
+        except (AttributeError, KeyError, TypeError, ValueError) as error:
             raise HTTPException(
                 409, "Không thể đọc phạm vi của cuộc hội thoại."
             ) from error
@@ -82,6 +85,9 @@ def save_turn(
     conversation: Conversation | None,
 ) -> Conversation:
     if conversation is None:
+        scope_metadata = {"kind": scope.kind, "id": str(scope.identifier)}
+        if scope.document_ids is not None:
+            scope_metadata["document_ids"] = [str(item) for item in scope.document_ids]
         conversation = Conversation(
             user_id=user_id,
             document_id=anchor_document_id,
@@ -95,7 +101,7 @@ def save_turn(
                 role="system",
                 content=SCOPE_METADATA_PREFIX
                 + json.dumps(
-                    {"kind": scope.kind, "id": str(scope.identifier)},
+                    scope_metadata,
                     separators=(",", ":"),
                 ),
             )

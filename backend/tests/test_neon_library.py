@@ -47,6 +47,32 @@ def subject(client, name="Database"):
     return response.json()
 
 
+def test_multi_demo_inspects_two_owned_pdfs_on_neon_without_provider_calls(library_client):
+    from fastapi import HTTPException
+    from testing.gemini_demo import DemoScope
+    from testing.gemini_multi_ledger import MultiLedger
+
+    client, db, root, owner_id = library_client
+    owner = UUID(owner_id)
+    sid = subject(client)["id"]
+    ledger = MultiLedger(root / "fixture-approvals.sqlite3", "rolled-back-fixtures", initialize=True)
+    fingerprints = []
+    for name, content in (("Alpha", "Fictitious lab code: ALPHA-123."), ("Beta", "Fictitious lab code: BETA-456.")):
+        response = client.post(f"/subjects/{sid}/documents", files={"file": (f"{name}.pdf", pdf_bytes(content), "application/pdf")})
+        assert response.status_code == 201
+        did = UUID(response.json()["id"])
+        scope, metadata = DemoScope.inspect(db, owner, did, root)
+        assert metadata["chunks"] == 1 and metadata["embedded"] == 0
+        ledger.approve(scope, "fixture-only", 2, 2)
+        assert ledger.document(owner, did)[0] == scope
+        with pytest.raises(HTTPException) as denied:
+            ledger.document(uuid4(), did)
+        assert denied.value.status_code == 403
+        fingerprints.append(scope.pdf_sha256)
+    assert fingerprints[0] != fingerprints[1]
+    assert ledger.status()["remaining"] == {"embedding": 120, "chat": 80}
+
+
 def test_subject_crud_validation_and_account_ownership(library_client):
     client, db, _, owner_id = library_client
     created = subject(client)

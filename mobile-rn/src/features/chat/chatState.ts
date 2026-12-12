@@ -1,5 +1,13 @@
 import type { ChatAskResult, ChatHistory } from "../../services/chat";
 
+export function isQuizRequest(question: string): boolean {
+  const text = question.toLocaleLowerCase("vi").normalize("NFD").replace(/\p{M}/gu, "")
+    .trim().replace(/\s+/g, " ").replace(/[.!]+$/, "");
+  if (text === "quiz" || text === "bai quiz") return true;
+  const request = /^(?:ban )?(?:hay )?(?:tao|soan|lam|cho)(?: (?:giup toi|cho toi|toi|minh))? (.+)$/.exec(text);
+  return !!request && /^(?:mot )?(?:bai |bo de |bo )?(?:quiz|trac nghiem|\d+ cau (?:hoi )?trac nghiem)(?: \d+ cau)?(?: (?:tu|ve|dua tren) (?:pdf|tai lieu|bao cao)(?: nay)?)?$/.test(request[1]);
+}
+
 /** Display the acknowledged answer even if the subsequent history GET fails.
  * Local row IDs are UI keys only; the next successful GET replaces them.
  */

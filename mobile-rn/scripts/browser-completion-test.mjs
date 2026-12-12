@@ -42,7 +42,9 @@ try{
   await waitText("Tạo môn học đầu tiên");await click("Tạo môn học đầu tiên");await fill("Tên môn học","Cơ sở dữ liệu E2E");await click("Lưu môn học");await waitText("Môn học gần đây");
   await click("Tài liệu");await waitText("+ Thêm tài liệu PDF");await click("+ Thêm tài liệu PDF");await waitText("Chọn PDF từ thiết bị");await click("Chọn PDF từ thiết bị");const chooser=await until(()=>events.find(e=>e.method==="Page.fileChooserOpened"),"picker");await send("DOM.setFileInputFiles",{backendNodeId:chooser.params.backendNodeId,files:[path.join(run,"e2e-course.pdf")]});
   await waitText("PDF đã được xử lý");await click("Mở tài liệu vừa tải");await waitText("Hỏi AI về tài liệu này");const documentRoute=await evaluate("location.pathname");await shot("document-real-api.png");
-  await click("Hỏi AI về tài liệu này");await waitText("Chuẩn bị PDF cho AI");await click("Chuẩn bị PDF cho AI");await until(()=>evaluate("(()=>{const e=document.querySelector('[aria-label=\"Câu hỏi cho StudyAI\"]');return e&&!e.readOnly&&!e.disabled;})()"),"prepared source");await fill("Câu hỏi cho StudyAI","Explain primary keys");await click("Gửi");await waitText("MOCK AI:");await shot("chat-real-api-mock-ai.png");
+  await click("Hỏi AI về tài liệu này");await waitText("Chuẩn bị PDF cho AI");await fill("Câu hỏi cho StudyAI","Explain primary keys");await click("Chuẩn bị PDF cho AI");
+  await until(()=>evaluate(`Array.from(document.querySelectorAll('[role="button"],button')).some(button => button.textContent.trim() === 'Gửi' && !button.matches(':disabled,[aria-disabled="true"]'))`),"sending enabled after indexing");
+  await click("Gửi");await waitText("MOCK AI:");await shot("chat-real-api-mock-ai.png");
   await send("Runtime.evaluate",{expression:"document.querySelector('[aria-label^=\"Mở nguồn \"]').click()",userGesture:true});
   await until(()=>events.some(e=>e.method==="Network.responseReceived"&&e.params.response.url.endsWith('/file?page=1')&&e.params.response.status===200),"citation opens protected actual PDF page");
   const citationTabs=await send("Target.getTargets");

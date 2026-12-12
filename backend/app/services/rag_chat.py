@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 import json
 import math
 from uuid import UUID
@@ -26,6 +27,9 @@ from app.services.vector_retrieval import (
     retrieve_relevant_chunks,
     assert_scope_embedding_dimensions,
 )
+
+INCLUDE_CONVERSATION_HISTORY = ContextVar("include_conversation_history", default=True)
+APPROVED_SUBJECT_SCOPE = ContextVar("approved_subject_scope", default=None)
 
 NO_EVIDENCE_ANSWER = (
     "Mình chưa tìm thấy thông tin liên quan trong các tài liệu đã chọn. "
@@ -170,6 +174,14 @@ def answer_question(
             db, user, document_id=document_id, subject_id=subject_id
         )
 
+    approved = APPROVED_SUBJECT_SCOPE.get()
+    if approved is not None:
+        if scope.kind != approved.kind or scope.identifier != approved.identifier:
+            raise HTTPException(409, "Phạm vi học liệu đã thay đổi. Hãy chọn lại nguồn.")
+        scope = approved
+        if conversation is None:
+            anchor = owned_document(db, approved.document_ids[0], user.id)
+
     total_chunks, embedded_chunks = chunk_embedding_counts(db, user.id, scope)
     if total_chunks == 0:
         raise HTTPException(
@@ -194,7 +206,7 @@ def answer_question(
         if sources:
             history = (
                 recent_messages(db, conversation.id)
-                if conversation is not None
+                if conversation is not None and INCLUDE_CONVERSATION_HISTORY.get()
                 else []
             )
             answer, citations = _generate_answer(question, sources, history)

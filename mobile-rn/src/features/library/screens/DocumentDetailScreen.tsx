@@ -9,11 +9,14 @@ import { PrimaryButton } from "../../../components/PrimaryButton";
 import { Badge, DeleteConfirmation, Heading, RemoteState, SectionHeading, StudyScreen, ui, formatFileSize } from "../components/LibraryUI";
 import { documentState, friendlyError } from "../presentation";
 import { useRemote, useRemoteList } from "../hooks/useRemote";
+import { useDemoIndex } from "../hooks/useDemoIndex";
 
 export default function DocumentDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { runAuthenticated } = useAuth();
   const aiStatus = useRemote(useCallback(() => runAuthenticated(token => chatApi.status(token)), [runAuthenticated]));
+  const automatic = !!aiStatus.data?.automatic_indexing;
+  const demo = useDemoIndex(automatic ? id : undefined);
   const [pdfAction, setPdfAction] = useState<"open" | "download" | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
   async function handlePdf(action: "open" | "download") {
@@ -46,10 +49,11 @@ export default function DocumentDetailScreen() {
     setIndexing(true); setIndexError(null); setIndexNotice(null);
     try {
       const result = await runAuthenticated(token => libraryApi.indexDocument(token, id));
-      setIndexNotice(`Đã lập chỉ mục ${result.embedded_chunk_count}/${result.chunk_count} đoạn bằng ${result.embedding_model} (${result.embedding_dimensions} chiều).${result.embedded_chunk_count < result.chunk_count ? " Bấm chuẩn bị tiếp để xử lý batch còn lại." : ""}`);
+      setIndexNotice(`Đã lập chỉ mục ${result.embedded_chunk_count}/${result.chunk_count} đoạn.${result.embedded_chunk_count < result.chunk_count ? " Bấm chuẩn bị tiếp để xử lý batch còn lại." : ""}`);
       await metadata.reload();
     } catch (error) {
       setIndexError(error instanceof Error ? error.message : "Không thể lập chỉ mục tài liệu.");
+      await metadata.reload();
     } finally { setIndexing(false); }
   }
   return <StudyScreen>
@@ -57,7 +61,8 @@ export default function DocumentDetailScreen() {
     <RemoteState loading={metadata.loading} error={metadata.error} onRetry={() => void metadata.reload()} />
     {!metadata.loading && !metadata.error && metadata.data ? <>
       <Heading title={metadata.data.title} subtitle={`${metadata.data.page_count ?? "?"} trang · ${formatFileSize(metadata.data.size_bytes)}`} />
-      <Badge label={documentState(metadata.data).label} tone={documentState(metadata.data).tone} />
+      <Badge label={automatic && demo.job?.status === "completed" ? "Đã chuẩn bị cho AI" : documentState(metadata.data).label}
+        tone={automatic && demo.job?.status === "completed" ? "ready" : documentState(metadata.data).tone} />
       <PrimaryButton label="Hỏi AI về tài liệu này" disabled={metadata.data.status !== "ready" || metadata.data.chunk_count === 0} onPress={() => router.push({ pathname: "/(tabs)/chat", params: { documentId: id } })} />
       <PrimaryButton label={Platform.OS === "web" ? "Mở PDF" : "Mở / chia sẻ PDF"} secondary loading={pdfAction === "open"} disabled={pdfAction !== null} onPress={() => void handlePdf("open")} />
       {Platform.OS === "web" ? <PrimaryButton label="Tải PDF" secondary loading={pdfAction === "download"} disabled={pdfAction !== null} onPress={() => void handlePdf("download")} /> : null}
@@ -71,7 +76,17 @@ export default function DocumentDetailScreen() {
         <PrimaryButton label="Thử xử lý PDF" loading={processing} disabled={indexing} onPress={() => void processPdf()} />
         {processingError ? <Text accessibilityRole="alert" style={ui.error}>{friendlyError(processingError)}</Text> : null}
       </> : null}
-      {metadata.data.status === "ready" && metadata.data.chunk_count > metadata.data.embedded_chunk_count ? <>
+      {automatic ? <>
+        {demo.loading ? <Text style={ui.muted}>Đang kiểm tra trạng thái AI cho PDF…</Text> : null}
+        {demo.error ? <><Text accessibilityRole="alert" style={ui.error}>{friendlyError(demo.error)}</Text>
+          <PrimaryButton label="Kiểm tra lại PDF" secondary onPress={demo.reload} /></> : null}
+        {demo.job ? <Text accessibilityLiveRegion="polite" style={ui.muted}>{demo.job.embedded_chunk_count}/{demo.job.chunk_count} đoạn đã lập chỉ mục.{demo.job.status === "waiting" ? " Đang chờ hạn mức theo phút." : ""}</Text> : null}
+        {demo.job?.error ? <Text accessibilityRole="alert" style={ui.error}>{friendlyError(demo.job.error)}</Text> : null}
+        {demo.job && demo.job.status !== "completed" ? <PrimaryButton label="Chuẩn bị tài liệu cho AI" loading={demo.running}
+          disabled={!aiStatus.data?.enabled || !aiStatus.data?.configured || !!demo.error || demo.job.can_index === false} onPress={() => void demo.start()} /> : null}
+        {demo.job?.can_index === false && !demo.job.error ? <Text style={ui.error}>Ngân sách lập chỉ mục đã hết hoặc đang dừng.</Text> : null}
+      </> : null}
+      {!automatic && metadata.data.status === "ready" && metadata.data.chunk_count > metadata.data.embedded_chunk_count ? <>
         <Text style={ui.muted}>{metadata.data.embedded_chunk_count}/{metadata.data.chunk_count} đoạn đã có embedding. Việc lập chỉ mục sẽ gửi nội dung PDF đã trích xuất đến dịch vụ AI đã cấu hình.</Text>
         <Text style={ui.muted}>{aiStatus.error ? friendlyError(aiStatus.error) : aiStatus.loading ? "Đang kiểm tra AI…" : aiStatus.data?.enabled && aiStatus.data.configured ? "Chuẩn bị nội dung sẽ sử dụng quota AI của tài khoản." : "AI chưa sẵn sàng. Bạn vẫn có thể đọc PDF và làm các bộ đề đã lưu. Tạo câu hỏi từ PDF cần dịch vụ AI được bật."}</Text>
         <PrimaryButton label="Chuẩn bị tài liệu cho AI" loading={indexing} disabled={!aiStatus.data?.enabled || !aiStatus.data?.configured || !!aiStatus.error || processing} onPress={() => void indexDocument()} />

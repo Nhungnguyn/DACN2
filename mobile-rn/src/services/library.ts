@@ -6,6 +6,9 @@ export type StudyDocument = { id: string; subject_id: string; title: string; mim
 export type DocumentChunk = { id: string; chunk_index: number; text: string; page_start: number; page_end: number };
 export type Overview = { subject_count: number; document_count: number; ready_document_count: number; recent_documents: StudyDocument[] };
 export type SubjectInput = { name: string; description: string; color: string };
+export type IndexProgress = { chunk_count: number; embedded_chunk_count: number };
+export type IndexJob = IndexProgress & { status: "idle" | "running" | "waiting" | "completed" | "stopped"; error: string | null;
+  can_chat?: boolean; can_index?: boolean };
 
 export const libraryApi = {
   subjects: (token: string, offset = 0) => request<Subject[]>(`/subjects?limit=100&offset=${offset}`, { method: "GET", accessToken: token }),
@@ -20,6 +23,8 @@ export const libraryApi = {
   chunks: (token: string, id: string, offset = 0) => request<DocumentChunk[]>(`/documents/${id}/chunks?limit=50&offset=${offset}`, { method: "GET", accessToken: token }),
   deleteDocument: (token: string, id: string) => request<void>(`/documents/${id}`, { method: "DELETE", accessToken: token }),
   indexDocument: (token: string, id: string) => request<{ document_id: string; chunk_count: number; embedded_chunk_count: number; embedding_model: string; embedding_dimensions: number }>(`/documents/${id}/index`, { method: "POST", accessToken: token, timeoutMs: 90000 }),
+  startIndexJob: (token: string, id: string) => request<IndexJob>(`/documents/${id}/index-job`, { method: "POST", accessToken: token }),
+  indexJob: (token: string, id: string) => request<IndexJob>(`/documents/${id}/index-job`, { method: "GET", accessToken: token }),
   overview: (token: string) => request<Overview>("/library/overview", { method: "GET", accessToken: token }),
   upload: (token: string, subjectId: string, asset: DocumentPickerAsset) => {
     const form = new FormData();

@@ -14,6 +14,7 @@ from app.models.study import Document, DocumentChunk
 class RetrievalScope:
     kind: str
     identifier: UUID
+    document_ids: tuple[UUID, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,8 @@ def scoped_documents_statement(user_id: UUID, scope: RetrievalScope):
         statement = statement.where(Document.subject_id == scope.identifier)
     else:
         raise ValueError("Unsupported RAG scope.")
+    if scope.document_ids is not None:
+        statement = statement.where(Document.id.in_(scope.document_ids))
     return statement
 
 
@@ -91,10 +94,12 @@ def retrieval_statement(
             distance <= settings.rag_max_cosine_distance,
             Document.id.in_(scoped_documents_statement(user_id, scope)),
         )
-        .order_by(distance)
-        .limit(settings.rag_top_k)
     )
-    return statement
+    if scope.kind == "subject" and scope.document_ids is not None:
+        ranked = statement.add_columns(func.row_number().over(partition_by=DocumentChunk.document_id,
+            order_by=(distance, DocumentChunk.chunk_index)).label("pdf_rank")).subquery()
+        return select(ranked).order_by(ranked.c.pdf_rank, ranked.c.distance, ranked.c.id).limit(settings.rag_top_k)
+    return statement.order_by(distance).limit(settings.rag_top_k)
 
 
 def assert_scope_embedding_dimensions(db: Session, user_id: UUID, scope: RetrievalScope) -> None:

@@ -113,7 +113,7 @@ class BudgetTransport(httpx.BaseTransport):
             self.budget.halt('unexpected_http_destination_or_model')
             raise AIProviderError('Request ngoài phạm vi Gemini TEST bị chặn trước khi gửi.', status_code=403)
         # Committed before touching the network: failures/timeouts also consume a slot.
-        self.budget.reserve(kind)
+        self.reserve(request, kind)
         try:
             response = self.inner.handle_request(request)
         except BaseException:
@@ -123,6 +123,9 @@ class BudgetTransport(httpx.BaseTransport):
             self.budget.halt('provider_http_error')
         response.stream = BudgetStream(response.stream, self.budget)
         return response
+
+    def reserve(self, request, kind):
+        self.budget.reserve(kind)
 
     def close(self):
         self.inner.close()
@@ -146,16 +149,17 @@ def synthetic_pdf(path):
 
 
 @contextmanager
-def guarded_sdk(budget):
+def guarded_sdk(budget, *, transport_factory=None):
     """Replace SDK construction only within the TEST runner, never app production code."""
     from app.services import gemini_provider
     from google.genai import types
     original = gemini_provider.genai.Client
+    transport_factory = transport_factory or BudgetTransport
 
     def factory(**kwargs):
         if kwargs.get('vertexai') is not False or not kwargs.get('api_key'):
             raise AIProviderError('Gemini TEST requires explicit Developer API configuration.')
-        sync = httpx.Client(transport=BudgetTransport(budget), trust_env=False, follow_redirects=False)
+        sync = httpx.Client(transport=transport_factory(budget), trust_env=False, follow_redirects=False)
         asynchronous = httpx.AsyncClient(transport=RejectAsync(), trust_env=False, follow_redirects=False)
         kwargs['http_options'] = types.HttpOptions(timeout=settings.ai_timeout_seconds*1000,
             retry_options=types.HttpRetryOptions(attempts=1), httpx_client=sync, httpx_async_client=asynchronous)

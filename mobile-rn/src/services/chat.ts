@@ -34,6 +34,7 @@ export type ChatHistory = {
 export type AIStatus = {
   enabled: boolean;
   configured: boolean;
+  automatic_indexing?: boolean;
   embedding_model: string;
   embedding_dimensions: number;
   chat_model: string;

@@ -33,6 +33,8 @@ class AIStatusResponse(BaseModel):
     embedding_dimensions: int
     chat_model: str
     message: str
+    automatic_indexing: bool = False
+    subject_chat: bool = False
 
 
 class ChatSource(BaseModel):

@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user, get_db
@@ -27,11 +27,13 @@ router = APIRouter(tags=["AI chat"])
 
 
 @router.get("/chat/status", response_model=AIStatusResponse)
-def ai_status(user: Annotated[User, Depends(get_current_user)]):
+def ai_status(request: Request, user: Annotated[User, Depends(get_current_user)]):
     configured = settings.ai_configured
     return {
         "enabled": settings.ai_enabled,
         "configured": configured,
+        "automatic_indexing": getattr(request.app.state, "automatic_indexing", False),
+        "subject_chat": getattr(request.app.state, "subject_chat", False),
         "embedding_model": settings.embedding_model,
         "embedding_dimensions": settings.embedding_dimensions,
         "chat_model": settings.chat_model,
