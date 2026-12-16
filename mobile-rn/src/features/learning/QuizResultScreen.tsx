@@ -4,10 +4,13 @@ import { router,useLocalSearchParams } from "expo-router";
 import { useAuth } from "../../auth/AuthContext";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { learningApi } from "../../services/documentLearning";
+import { libraryApi } from "../../services/library";
+import { accessPdf } from "../../services/pdfAccess";
 import { BackLink,Choice } from "../flashcards/components";
 import { Heading,Progress,RemoteState,StudyScreen,ui } from "../library/components/LibraryUI";
 import { colors } from "../../theme";
 import { useRemote } from "../library/hooks/useRemote";
+import { friendlyError } from "../library/presentation";
 
 export default function QuizResultScreen(){
   const {id,wrong}=useLocalSearchParams<{id:string;wrong?:string}>();
@@ -16,8 +19,17 @@ export default function QuizResultScreen(){
   const [practice,setPractice]=useState(false);
   const [choices,setChoices]=useState<Record<string,number>>({});
   const [checked,setChecked]=useState<string[]>([]);
+  const [openingPage,setOpeningPage]=useState<number|null>(null);
+  const [pdfError,setPdfError]=useState<string|null>(null);
   const result=useRemote(useCallback(()=>runAuthenticated(token=>learningApi.result(token,id,wrongOnly)),[id,wrongOnly,runAuthenticated]));
   function togglePractice(){setPractice(!practice);setWrongOnly(true);setChoices({});setChecked([]);}
+  async function openSource(documentId:string,page:number){
+    if(openingPage!==null)return;
+    setOpeningPage(page);setPdfError(null);
+    try{await accessPdf(documentId,"open",()=>runAuthenticated(token=>libraryApi.pdf(token,documentId,page)),page);}
+    catch(reason){setPdfError(reason instanceof Error?friendlyError(reason.message):"Không thể mở trang PDF.");}
+    finally{setOpeningPage(null);}
+  }
   return <StudyScreen reading><BackLink/><Heading title="Kết quả bài làm"/>
     <RemoteState loading={result.loading} error={result.error} onRetry={()=>void result.reload()}/>
     {result.data?<>
@@ -39,12 +51,19 @@ export default function QuizResultScreen(){
           <Text style={ui.eyebrow}>Đáp án tại thời điểm nộp: {question.options[question.correct_index]}</Text>
           <Text style={ui.muted}>{question.explanation??"Chưa có giải thích."}</Text>
         </>:null}
-        {question.source_page?<PrimaryButton label={`Đối chiếu PDF nguồn · trang ${question.source_page}`} secondary onPress={()=>router.push({pathname:"/documents/[id]",params:{id:result.data!.document_id}})}/>:null}
+        {question.source_page?<PrimaryButton label={`Đối chiếu PDF nguồn · trang ${question.source_page}`} secondary
+          loading={openingPage===question.source_page} disabled={openingPage!==null}
+          onPress={()=>void openSource(result.data!.document_id,question.source_page!)}/>:null}
         {!practice&&!question.is_correct&&result.data?.task_id?<PrimaryButton label="Nhờ Gia sư giải thích câu này" secondary onPress={()=>{
           const saved=result.data;
           if(saved?.task_id)router.push({pathname:"/(tabs)/chat",params:{documentId:saved.document_id,taskId:saved.task_id,resultId:id,questionId:question.id}});
         }}/>:null}
       </View>):null}
+      {pdfError?<Text accessibilityRole="alert" style={ui.error}>{pdfError}</Text>:null}
+      {!result.loading&&!result.error&&result.data.questions.some(item=>!item.is_correct&&item.selected_index!==null&&item.source_page)?
+        <PrimaryButton label="Tạo đề ôn từ câu sai" secondary onPress={()=>router.push({
+          pathname:"/learning/create-quiz",params:{documentId:result.data!.document_id,resultId:id},
+        })}/>:null}
       <PrimaryButton label="Làm lại đề và lưu kết quả mới" onPress={()=>router.push({pathname:"/learning/quiz/[id]",params:{id:result.data!.quiz_id}})}/>
     </>:null}
   </StudyScreen>;

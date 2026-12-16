@@ -92,14 +92,17 @@ class QuizCreate(Input):
 
 class QuizGenerate(PageRange):
     task_id: UUID | None = None
+    chapter_task_id: UUID | None = None
+    review_result_id: UUID | None = None
     count: int=Field(default=5,strict=True)
 
     @model_validator(mode="after")
     def supported_count(self):
         if self.count not in (5,10,15):
             raise ValueError("Chọn 5, 10 hoặc 15 câu hỏi.")
-        if self.task_id is not None and self.page_start is not None:
-            raise ValueError("Khi tạo đề theo bài học, máy chủ chọn các trang nguồn đã xác minh.")
+        scopes = (self.task_id, self.chapter_task_id, self.review_result_id)
+        if sum(scope is not None for scope in scopes) > 1 or (any(scopes) and (self.page_start or self.page_end)):
+            raise ValueError("Chỉ chọn một phạm vi tạo đề.")
         return self
 
 
@@ -151,6 +154,22 @@ class QuizSubmit(Input):
     request_id: UUID
     revision: str=Field(pattern=r"^[a-f0-9]{64}$")
     answers: dict[UUID,StrictInt]=Field(max_length=30)
+
+
+class QuizPracticeCheck(Input):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    question_id: UUID
+    selected_index: int = Field(ge=0, strict=True)
+
+
+class QuizPracticeFeedback(BaseModel):
+    question_id: UUID
+    selected_index: int
+    correct_index: int
+    is_correct: bool
+    explanation: str | None
+    source_page: int | None
+
 
 class ResultQuestion(QuestionInput):
     id: UUID

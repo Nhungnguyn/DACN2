@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { useAuth } from "../../auth/AuthContext";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { curriculumApi, type CurriculumDraft, type CurriculumIssueCode, type CurriculumQuote, type PlanInput } from "../../services/studyPlans";
-import { Field } from "../flashcards/components";
+import { Choice, Field } from "../flashcards/components";
 import { ui } from "../library/components/LibraryUI";
 
 const kinds = {foundation:"Kiến thức nền tảng",core:"Kiến thức trọng tâm",review:"Ôn tập"};
@@ -34,6 +34,7 @@ export default function CurriculumPanel({input,initialDraft}:{input?:PlanInput;i
   const [draft,setDraft] = useState<CurriculumDraft|null>(initialDraft??null);
   const [edits,setEdits] = useState(()=>editsFor(initialDraft));
   const [order,setOrder] = useState(()=>initialDraft?.lessons.map(lesson=>lesson.lesson_number)??[]);
+  const [priority,setPriority] = useState<number[]>(initialDraft?.priority_topics ?? []);
   const [dirty,setDirty] = useState(false);
   const [busy,setBusy] = useState<string|null>(null);
   const [error,setError] = useState<string|null>(null);
@@ -54,6 +55,7 @@ export default function CurriculumPanel({input,initialDraft}:{input?:PlanInput;i
     setDraft(value);
     setEdits(editsFor(value));
     setOrder(value.lessons.map(lesson=>lesson.lesson_number));
+    if(value.status!=="analyzing"||value.in_flight)setPriority(value.priority_topics??[]);
     setDirty(false);
   }
 
@@ -61,6 +63,7 @@ export default function CurriculumPanel({input,initialDraft}:{input?:PlanInput;i
     update(value);
     setQuote(null);
     setDraft(null);
+    setPriority([]);
     setError(null);
   }
 
@@ -88,6 +91,7 @@ export default function CurriculumPanel({input,initialDraft}:{input?:PlanInput;i
 
   const topics = draft?.topics??[];
   const reviewTopics = draft?.phase==="lesson"&&topics.length>0;
+  const canStart = !!quote?.approved && quote.generation_calls >= 2;
   let statusLabel = "Chưa bắt đầu";
   if (draft?.plan_id) statusLabel = "Lộ trình đã lưu";
   else if (draft?.status === "failed") statusLabel = draft.validation?.issues.length ? "Cần xử lý kết quả không hợp lệ" : "Thất bại";
@@ -111,11 +115,11 @@ export default function CurriculumPanel({input,initialDraft}:{input?:PlanInput;i
       <Text style={ui.cardTitle}>{quote.document_title}</Text>
       <Text style={ui.muted}>Trang {quote.page_start}–{quote.page_end} · {quote.text_pages.length} trang có chữ · {quote.chunks} đoạn</Text>
       {!!quote.optional_pages?.length?<Text style={ui.caption}>Trang phụ trợ · {quote.optional_pages.join(", ")}</Text>:null}
-      <Text style={ui.muted}>{quote.generation_calls===1 ? "1 lượt gọi Gemini để phân tích chủ đề và soạn bài học." : `${quote.map_batches} lượt phân tích chủ đề + tối đa ${quote.reduce_calls} lượt tổng hợp + 1 lượt soạn bài, tổng tối đa ${quote.generation_calls} lượt gọi Gemini.`}</Text>
+      <Text style={ui.muted}>{quote.generation_calls===1 ? "Phiên Gemini hiện tại chỉ hỗ trợ một lượt. Hãy dùng lộ trình theo quy tắc hoặc mở phiên hỗ trợ xác nhận chủ đề." : `${quote.map_batches} lượt phân tích chủ đề + tối đa ${quote.reduce_calls} lượt tổng hợp + 1 lượt soạn bài, tổng tối đa ${quote.generation_calls} lượt gọi Gemini.`}</Text>
       <Text style={ui.muted}>Ước tính {quote.estimated_input_tokens.toLocaleString("vi-VN")} đơn vị văn bản đầu vào · tối đa {quote.maximum_output_token_budget.toLocaleString("vi-VN")} đầu ra · {quote.embedding_calls} lượt lập chỉ mục.</Text>
-      <Text style={ui.muted}>{quote.approved ? "Phạm vi đã được duyệt. Bạn có thể bắt đầu phân tích." : "Phiên AI này chưa được bật cho phạm vi PDF đã chọn. Cần duyệt phạm vi và ngân sách để bắt đầu phân tích."}</Text>
+      {canStart || !quote.approved ? <Text style={ui.muted}>{canStart ? "Phạm vi đã được duyệt. Bạn có thể bắt đầu phân tích." : "Phiên AI này chưa được bật cho phạm vi PDF đã chọn. Cần duyệt phạm vi và ngân sách để bắt đầu phân tích."}</Text> : null}
       <Text style={ui.caption}>Mã phạm vi</Text><Text selectable style={ui.caption}>{quote.scope_digest}</Text>
-      {quote.approved&&!draft?<PrimaryButton label="Bắt đầu tạo bản nháp" disabled={!!busy} onPress={()=>void run("Đang khởi tạo phân tích…",async()=>{
+      {canStart&&!draft?<PrimaryButton label="Tạo lộ trình bằng AI ✨" disabled={!!busy} onPress={()=>void run("Đang khởi tạo phân tích…",async()=>{
         show(await runAuthenticated(token=>curriculumApi.analyze(token,payload)));
       })}/>:null}
       {draft?.status!=="completed"?<PrimaryButton label="Kiểm tra bản nháp đã lưu" secondary disabled={!!busy} onPress={()=>void run("Đang tải bản nháp…",async()=>{
@@ -123,7 +127,7 @@ export default function CurriculumPanel({input,initialDraft}:{input?:PlanInput;i
       })}/>:null}
     </View>:null}
     {draft?.status==="analyzing"?<>
-      <Text accessibilityLiveRegion="polite" style={ui.muted}>{phaseLabels[draft.phase]} · {draft.completed_batches}/{draft.total_batches} lượt đã kiểm chứng.</Text>
+      <Text accessibilityLiveRegion="polite" style={ui.muted}>{phaseLabels[draft.phase]} · {draft.completed_batches}/{draft.total_batches} nhóm trang đã phân tích.</Text>
       {draft.in_flight?<Text style={ui.muted}>Gemini đang xử lý lượt hiện tại.</Text>:null}
       {!reviewTopics?<PrimaryButton label={`Tiếp tục phân tích · lượt ${draft.successful_calls+1}/${draft.maximum_calls}`} disabled={!!busy||draft.in_flight} onPress={()=>void run("Đang phân tích tài liệu…",async()=>{
         show(await runAuthenticated(token=>curriculumApi.advance(token,draft.id,draft.successful_calls)));
@@ -134,8 +138,14 @@ export default function CurriculumPanel({input,initialDraft}:{input?:PlanInput;i
     </>:null}
     {topics.length>0&&draft?<View style={ui.card}>
       <Text style={ui.cardTitle}>Chủ đề đã kiểm chứng</Text>
+      <Text style={ui.muted}>Chủ đề được đánh dấu sẽ xuất hiện sớm hơn trong lịch. Bài tiên quyết vẫn được xếp trước.</Text>
       {topics.map(topic=><View key={topic.topic_number} style={ui.card}>
         <Text style={ui.cardTitle}>{topic.title}</Text>
+        {reviewTopics&&draft.status==="analyzing"?<Choice label={`Ưu tiên ${topic.title}`}
+          active={priority.includes(topic.topic_number)} disabled={!!busy||draft.in_flight}
+          onPress={()=>setPriority(current=>current.includes(topic.topic_number)
+            ?current.filter(number=>number!==topic.topic_number):[...current,topic.topic_number])}/>
+          : priority.includes(topic.topic_number)?<Text style={ui.eyebrow}>Ưu tiên học</Text>:null}
         <Text style={ui.muted}>{topic.objective}</Text>
         <Text>{topic.summary}</Text>
         {topic.evidence.map((evidence,index)=><Text key={index} style={ui.caption}>
@@ -143,7 +153,7 @@ export default function CurriculumPanel({input,initialDraft}:{input?:PlanInput;i
         </Text>)}
       </View>)}
       {reviewTopics&&draft.status==="analyzing"?<PrimaryButton label="Xác nhận chủ đề và soạn bài học" disabled={!!busy||draft.in_flight} onPress={()=>void run("Đang soạn bài từ chủ đề đã xác nhận…",async()=>{
-        show(await runAuthenticated(token=>curriculumApi.advance(token,draft.id,draft.successful_calls,true)));
+        show(await runAuthenticated(token=>curriculumApi.advance(token,draft.id,draft.successful_calls,true,priority)));
       })}/>:null}
     </View>:null}
     {draft?.status==="failed"?<Text accessibilityRole="alert" style={ui.error}>{draft.error}</Text>:null}

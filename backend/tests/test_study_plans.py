@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import importlib.util
 from io import StringIO
 from types import SimpleNamespace
@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from test_flashcards import memory_client  # noqa: F401
@@ -95,6 +96,64 @@ def test_reschedule_overdue_without_past_dates_or_losing_events(planner_client,m
     assert len(client.get(f"/study/plans/{plan['id']}/sessions").json())>=2
 
 
+def test_move_one_task_persists_and_keeps_calendar_history_and_other_tasks(planner_client):
+    client,_,*_=planner_client
+    plan=create_plan(planner_client,daily_minutes=60,exam_date="2026-12-10")
+    tasks_path=f"/study/plans/{plan['id']}/tasks"
+    before=client.get(tasks_path).json()
+    task=before[0]
+    path=f"/study/tasks/{task['id']}/reschedule"
+    payload={"day":"2026-12-09","expected_version":task["version"],"request_id":"move_one_lesson"}
+    for invalid_day in ["2026-11-29","2026-12-10",task["scheduled_for"]]:
+        assert client.post(path,json={**payload,"day":invalid_day}).status_code==422
+    moved=client.post(path,json=payload)
+    assert moved.status_code==200,moved.text
+    assert moved.json()["previous_date"]==task["scheduled_for"]
+    assert moved.json()["new_date"]==payload["day"]
+    assert client.post(path,json=payload).json()==moved.json()
+    assert client.post(path,json={**payload,"day":"2026-12-08"}).status_code==409
+    assert client.post(path,json={**payload,"request_id":"move_with_old_version"}).status_code==409
+    updated=client.get(tasks_path).json()
+    assert [item for item in updated if item["id"]!=task["id"]]==before[1:]
+    assert next(item for item in updated if item["id"]==task["id"])["scheduled_for"]==payload["day"]
+    assert client.get(f"/study/plans/{plan['id']}/sessions").json()==[moved.json()]
+    assert client.get(f"/study/plans/{plan['id']}/calendar?start=2026-12-09&end=2026-12-09").json()[0]["tasks"]==1
+
+
+def test_move_task_respects_shared_day_budget_and_completed_state(planner_client):
+    client,db,_,document,*_=planner_client
+    document.page_count=16
+    db.commit()
+    plan=create_plan(planner_client,daily_minutes=10,exam_date="2026-12-08")
+    tasks=client.get(f"/study/plans/{plan['id']}/tasks").json()
+    task=next(item for item in tasks if item["scheduled_for"]=="2026-11-30")
+    assert any(item["scheduled_for"]=="2026-12-01" for item in tasks)
+    base=f"/study/tasks/{task['id']}"
+    payload={"day":"2026-12-01","expected_version":task["version"],"request_id":"move_full_day"}
+    assert client.post(f"{base}/reschedule",json=payload).status_code==409
+    assert client.post(f"{base}/progress",json={"status":"completed","expected_version":task["version"],"request_id":"task_completed_first"}).status_code==200
+    assert client.post(f"{base}/reschedule",json={**payload,"day":"2026-12-07","expected_version":task["version"]+1}).status_code==409
+
+
+def test_move_generated_lesson_keeps_prerequisites_and_dependents_in_order(monkeypatch):
+    from app.services import study_curriculum
+
+    lessons = [
+        SimpleNamespace(id=index,resource_key=f"gemini:plan:{index}",plan_id="plan",
+                        status="not_started",scheduled_for=date(2026,12,index+1))
+        for index in range(1,4)
+    ]
+    monkeypatch.setattr(service,"active_tasks",lambda *_:lessons)
+    monkeypatch.setattr(study_curriculum,"lesson_for_task",lambda _, owner, index:
+        {"requires":[index-1] if index>1 else []})
+    task=lessons[1]
+    service.check_lesson_move(None,"owner",task,date(2026,12,4))
+    with pytest.raises(HTTPException,match="bài tiên quyết"):
+        service.check_lesson_move(None,"owner",task,date(2026,12,1))
+    with pytest.raises(HTTPException,match="bài phụ thuộc"):
+        service.check_lesson_move(None,"owner",task,date(2026,12,5))
+
+
 def test_insufficient_capacity_keeps_explicit_unscheduled_backlog(planner_client):
     client,*_=planner_client
     plan=create_plan(planner_client,exam_date="2026-12-01",daily_minutes=1)
@@ -159,6 +218,7 @@ def test_foreign_account_cannot_access_plan_tasks_history_or_resources(planner_c
         assert client.get(path).status_code==404
     assert client.delete(f"/study/plans/{plan['id']}").status_code==404
     assert client.post(f"/study/tasks/{task['id']}/progress",json={"status":"completed","expected_version":0,"request_id":"foreign_progress"}).status_code==404
+    assert client.post(f"/study/tasks/{task['id']}/reschedule",json={"day":"2026-12-01","expected_version":0,"request_id":"foreign_move"}).status_code==404
     assert client.get("/study/plans").json()==[]
     assert client.get("/study/dashboard").json()["today_count"]==0
     assert client.post("/study/plans",json=plan_input(subject,document)).status_code==404

@@ -9,7 +9,8 @@ import { flashcardApi } from "../../services/flashcards";
 import { studyApi } from "../../services/studyPlans";
 import { libraryApi } from "../../services/library";
 import { colors } from "../../theme";
-import { DevelopmentNotice, EmptyState, Heading, RemoteState, SectionHeading, StudyScreen, ui } from "../library/components/LibraryUI";
+import { DevelopmentNotice, EmptyState, Heading, RemoteState, SectionHeading, StudyCard, StudyScreen, ui } from "../library/components/LibraryUI";
+import { QuizSourcePicker } from "../library/components/QuizSourcePicker";
 import { useRemote, useRemoteList } from "../library/hooks/useRemote";
 import { Choice } from "../flashcards/components";
 
@@ -20,13 +21,10 @@ export default function ReviewHubScreen() {
   const cards = useRemote(useCallback(() => runAuthenticated(token => flashcardApi.status(token)),[runAuthenticated]));
   const plans = useRemote(useCallback(() => runAuthenticated(token => studyApi.status(token)),[runAuthenticated]));
   const [kind,setKind]=useState<"all"|"pdf"|"lesson">("all");
-  const assess=useRemote(useCallback(async()=>{
-    if(!plans.data?.enabled||plans.error)return [];
-    const items=await runAuthenticated(token=>studyApi.plans(token,0));
-    const active=items.find(plan=>plan.generated&&plan.days_remaining>0&&plan.completed_tasks<plan.total_tasks)
-      ?? [...items].reverse().find(plan=>plan.generated);
-    return active?(await runAuthenticated(token=>studyApi.adaptation(token,active.id))).reviews:[];
-  },[plans.data,plans.error,runAuthenticated]));
+  const [selectingPdf,setSelectingPdf]=useState(false);
+  const assessmentsEnabled=!!plans.data?.enabled&&!plans.error;
+  const assess=useRemote(useCallback(()=>assessmentsEnabled
+    ? runAuthenticated(token=>studyApi.assessments(token)) : Promise.resolve([]),[assessmentsEnabled,runAuthenticated]));
   const weak=assess.data?.filter(item=>item.level==="review")??[];
   const subjects = useRemote(useCallback(async () => {
     const ids = [...new Set(quizzes.data.map(quiz => quiz.document_id))];
@@ -54,20 +52,23 @@ export default function ReviewHubScreen() {
     groups.set(subjectId, group);
   }
   return <StudyScreen>
-    <Heading title="Ôn tập" subtitle="Kiểm tra kiến thức, xem lại kết quả và học từ câu trả lời sai." />
-    {weak.length>0&&!assess.error?<View style={[ui.card,{backgroundColor:colors.primarySoft}]}>
+    <Heading title="Học tập" subtitle="Mở tài liệu, luyện Quiz và ôn lại kiến thức." />
+    <SectionHeading title="Thư viện PDF" action="Mở tài liệu" onPress={()=>router.navigate("/(tabs)/documents")}/>
+    {weak.length>0&&!assess.error?<StudyCard style={{backgroundColor:colors.primarySoft}}>
       <SectionHeading title="Chủ đề cần ôn lại" />
       {weak.map(item=><View key={item.task_id} style={ui.card}>
-        <Text style={ui.cardTitle}>{item.title}</Text><Text style={ui.muted}>{item.correct}/{item.answered} câu đúng qua {item.attempts} lượt</Text>
+        <Text style={ui.cardTitle}>{item.title}</Text><Text style={ui.muted}>{item.subject_name} · {item.correct}/{item.answered} câu đúng qua {item.attempts} lượt</Text>
         <PrimaryButton label="Ôn bài này" secondary onPress={()=>router.push({pathname:"/study/tasks/[id]",params:{id:item.task_id,section:"quiz"}})}/>
       </View>)}
-    </View>:null}
+    </StudyCard>:null}
     <View style={ui.grid}>
-      <View style={[ui.card,{flexBasis:300,flexGrow:1,maxWidth:"100%",backgroundColor:colors.primarySoft}]}><View style={ui.row}><View style={[ui.iconTile,{backgroundColor:colors.surface}]}><AppIcon name="cards" /></View><View style={{ flex: 1 }}><Text style={ui.cardTitle}>Luyện tập từ PDF</Text><Text style={ui.muted}>Tạo bộ câu hỏi và kiểm tra trước khi lưu.</Text></View></View><PrimaryButton label="Chọn tài liệu để tạo bài kiểm tra" onPress={() => router.push("/(tabs)/documents")} /></View>
-      <View style={[ui.card,{flexBasis:280,flexGrow:1,maxWidth:"100%"}]}><Text style={ui.cardTitle}>Theo dõi ôn tập</Text>
+      <StudyCard style={{flexBasis:300,flexGrow:1,maxWidth:"100%",backgroundColor:colors.primarySoft}}><View style={ui.row}><View style={[ui.iconTile,{backgroundColor:colors.surface}]}><AppIcon name="cards" /></View><View style={{ flex: 1 }}><Text style={ui.cardTitle}>Luyện tập từ PDF</Text><Text style={ui.muted}>Tạo bộ câu hỏi và kiểm tra trước khi lưu.</Text></View></View><PrimaryButton label="Chọn PDF để tạo đề" onPress={() => setSelectingPdf(true)} /></StudyCard>
+      <StudyCard style={{flexBasis:280,flexGrow:1,maxWidth:"100%"}}><Text style={ui.cardTitle}>Theo dõi ôn tập</Text>
         <PrimaryButton label="Thống kê kết quả theo môn học" secondary onPress={()=>router.push("/learning/statistics")}/>
-        <PrimaryButton label="Mở thẻ ghi nhớ" secondary onPress={()=>router.push("/(tabs)/flashcards")}/>
-      </View>
+        {cards.data?.enabled&&!cards.error?<PrimaryButton label="Mở thẻ ghi nhớ" secondary onPress={()=>router.push("/(tabs)/flashcards")}/>:null}
+        <RemoteState loading={cards.loading&&!cards.data} error={cards.error} onRetry={() => void cards.reload()} />
+        {!cards.loading&&!cards.error&&cards.data&&!cards.data.enabled?<DevelopmentNotice title="Thẻ ghi nhớ" />:null}
+      </StudyCard>
     </View>
     <SectionHeading title="Bộ đề của bạn" />
     <View style={ui.row}>
@@ -77,7 +78,7 @@ export default function ReviewHubScreen() {
     </View>
     <RemoteState loading={quizzes.loading} error={quizzes.error} onRetry={() => void quizzes.reload()} />
     {!quizzes.loading && !quizzes.error ? <>
-      {!quizzes.data.length ? <EmptyState icon="cards" title="Chưa có bộ đề" message="Mở một PDF trong thư viện rồi chọn Bài kiểm tra để tạo bộ câu hỏi đầu tiên." /> : null}
+      {!quizzes.data.length ? <EmptyState icon="cards" title="Chưa có bộ đề" message="Chọn một PDF đã xử lý để tạo bộ câu hỏi đầu tiên." /> : null}
       {quizzes.data.length>0&&!groups.size?<Text style={ui.muted}>Chưa có bộ đề trong mục đang chọn ở các kết quả đã tải.</Text>:null}
       <RemoteState loading={quizzes.data.length>0&&subjects.loading} error={subjects.error} onRetry={()=>void subjects.reload()}/>
       {[...groups].map(([subjectId, group]) => <View key={subjectId} style={{gap:10}}>
@@ -85,6 +86,7 @@ export default function ReviewHubScreen() {
         <View style={ui.grid}>{group.map(quiz => <View key={quiz.id} style={[ui.card,{flexBasis:280,flexGrow:1,maxWidth:"100%"}]}>
           <Text style={ui.cardTitle}>{quiz.title}</Text><Text style={ui.caption}>{quiz.question_count} câu hỏi · {quiz.task_id?"Theo bài học":"Theo tài liệu"}</Text>
           <View style={ui.row}><PrimaryButton label="Làm bài" onPress={() => router.push({ pathname: "/learning/quiz/[id]", params: { id: quiz.id } })} />
+            <PrimaryButton label="Luyện từng câu" secondary onPress={() => router.push({ pathname: "/learning/quiz/[id]", params: { id: quiz.id, mode: "practice" } })} />
             <PrimaryButton label="Lịch sử" secondary onPress={() => router.push({ pathname: "/learning/results/[id]", params: { id: quiz.id } })} />
             {quiz.task_id?<PrimaryButton label="Về bài học" secondary onPress={()=>router.push({pathname:"/study/tasks/[id]",params:{id:quiz.task_id!}})}/>:null}
           </View></View>)}</View>
@@ -106,7 +108,9 @@ export default function ReviewHubScreen() {
       <RemoteState loading={assess.loading||plans.loading} error={assess.error??plans.error} onRetry={()=>void (plans.error?plans.reload():assess.reload())}/>
       {!assess.loading&&!plans.loading&&!assess.error&&!plans.error?<Text style={ui.muted}>{assess.data?.some(item=>item.level==="on_track")?"Các bài đủ dữ liệu đang đạt ngưỡng ôn tập.":"Chưa đủ dữ liệu để đánh giá chủ đề."}</Text>:null}
     </View>:null}
-    <RemoteState loading={cards.loading} error={cards.error} onRetry={() => void cards.reload()} />
-    {!cards.loading && !cards.error && cards.data && !cards.data.enabled ? <DevelopmentNotice title="Thẻ ghi nhớ" /> : null}
+    {selectingPdf?<QuizSourcePicker onClose={()=>setSelectingPdf(false)} onChoose={document=>{
+      setSelectingPdf(false);
+      router.push({pathname:"/learning/create-quiz",params:{documentId:document.id}});
+    }}/>:null}
   </StudyScreen>;
 }

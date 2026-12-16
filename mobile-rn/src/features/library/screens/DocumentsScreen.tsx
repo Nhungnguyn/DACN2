@@ -26,6 +26,7 @@ export default function DocumentsScreen() {
     document.title.toLocaleLowerCase("vi").includes(query.trim().toLocaleLowerCase("vi")));
   const noSubjects = !subjects.loading && !subjects.error && subjects.data.length === 0;
   const openFromHome = add === "1" && !subjects.loading && !subjects.error;
+  const uploadedInFilter = uploaded && (!subjectId || uploaded.subject_id === subjectId) ? uploaded : null;
   function closeAdd() {
     setAddingSubject(false);
     setUploading(false);
@@ -44,7 +45,7 @@ export default function DocumentsScreen() {
       {subjects.hasMore ? <PrimaryButton label="Tải thêm môn học" secondary onPress={() => void subjects.loadMore()} /> : null}
       {subjectId ? <PrimaryButton label="Chi tiết môn đã chọn" secondary onPress={() => router.push({ pathname: "/subjects/[id]", params: { id: subjectId } })} /> : null}
     </View> : null}
-    {uploaded ? <View style={ui.card}><Text accessibilityLiveRegion="polite" style={ui.cardTitle}>{uploaded.status === "ready" ? "PDF đã được xử lý" : uploaded.status === "failed" ? "PDF đã tải lên nhưng chưa đọc được" : "Đã nhận PDF"}</Text><Text style={ui.muted}>{uploaded.title}</Text><PrimaryButton label="Mở tài liệu vừa tải" secondary onPress={() => router.push({ pathname: "/documents/[id]", params: { id: uploaded.id } })} /></View> : null}
+    {uploadedInFilter ? <View style={ui.card}><Text accessibilityLiveRegion="polite" style={ui.cardTitle}>{uploadedInFilter.status === "ready" ? "PDF đã được xử lý" : uploadedInFilter.status === "failed" ? "PDF đã tải lên nhưng chưa đọc được" : "Đã nhận PDF"}</Text><Text style={ui.muted}>{uploadedInFilter.title}</Text><PrimaryButton label="Mở tài liệu vừa tải" secondary onPress={() => router.push({ pathname: "/documents/[id]", params: { id: uploadedInFilter.id } })} /></View> : null}
     {documents.data.length ? <TextInput accessibilityLabel="Tìm tài liệu" placeholder="Tìm tên tài liệu PDF…" placeholderTextColor={colors.muted} value={query} onChangeText={setQuery} style={ui.search} /> : null}
     <RemoteState loading={documents.loading} error={documents.error} onRetry={() => void documents.reload()} />
     {!documents.loading && !documents.error ? <>

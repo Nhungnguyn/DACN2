@@ -28,13 +28,14 @@ import { AppIcon } from "../../components/AppIcon";
 import { friendlyError } from "../library/presentation";
 import { colors } from "../../theme";
 import {
-  AppBrand,
   Badge,
   EmptyState,
   Heading,
+  ScreenTopBar,
   RemoteState,
   ui,
 } from "../library/components/LibraryUI";
+import { StudyMascot } from "../../components/StudyIllustrations";
 import { useRemote, useRemoteList } from "../library/hooks/useRemote";
 import { useDemoIndex } from "../library/hooks/useDemoIndex";
 import { isQuizRequest, receivedChatTurn } from "./chatState";
@@ -148,9 +149,12 @@ function ChatContent({params,question,setQuestion}:{params:ChatRoute;question:st
   const demoSubjectId=automatic&&aiStatus.data?.subject_chat
     ? (activeConversationId ? (conversationMeta?.scope_type==="subject"?conversationMeta.scope_id:null) : scopeKind==="subject"?subjectId:null) : null;
   const demoSubjectKey=JSON.stringify([demoSubjectId,activeConversationId]);
-  const demoSubject=useRemote(useCallback(async()=>demoSubjectId
-    ? {key:demoSubjectKey,data:await runAuthenticated(token=>chatApi.subjectSources(token,demoSubjectId,activeConversationId??undefined))}
-    : null,[demoSubjectId,demoSubjectKey,activeConversationId,runAuthenticated]));
+  const demoSubject=useRemote(useCallback(async()=>{
+    const [sourceSubject,conversation]=JSON.parse(demoSubjectKey) as [string|null,string|null];
+    return sourceSubject
+      ? {key:demoSubjectKey,data:await runAuthenticated(token=>chatApi.subjectSources(token,sourceSubject,conversation??undefined))}
+      : null;
+  },[demoSubjectKey,runAuthenticated]));
   const demoSubjectData=demoSubject.data?.key===demoSubjectKey&&!demoSubject.loading&&!demoSubject.error?demoSubject.data.data:null;
   const demo = useDemoIndex(automatic ? quizDocumentId : undefined);
   const demoNeedsIndex = !!demo.job && demo.job.embedded_chunk_count < demo.job.chunk_count;
@@ -226,8 +230,8 @@ function ChatContent({params,question,setQuestion}:{params:ChatRoute;question:st
     router.push({ pathname: "/learning/create-quiz", params: { documentId: quizDocumentId, ...(taskId?{taskId,topic:sourceLabel}:{}) } });
   }
 
-  async function sendQuestion() {
-    const submittedDraft = question;
+  async function sendQuestion(prompt?: string) {
+    const submittedDraft = prompt ?? question;
     const text = submittedDraft.trim();
     if (!text || sending || opening || indexing || !canAsk) return;
     if (isQuizRequest(text)) {
@@ -251,7 +255,7 @@ function ChatContent({params,question,setQuestion}:{params:ChatRoute;question:st
           : { question: text, document_id: documentId!,
               ...(lessonScopeActive?(params.taskId?{task_id:params.taskId}:{page_ranges:lessonPageRanges,topic:params.topic}): {}) };
       const result = await runAuthenticated(token => chatApi.ask(token, input));
-      setQuestion(current => current === submittedDraft ? "" : current);
+      if (!prompt) setQuestion(current => current === submittedDraft ? "" : current);
       setActiveConversationId(result.conversation_id);
       if(lessonScopeActive)setLessonConversationId(result.conversation_id);
       setHistory(previous => receivedChatTurn(previous, text, result));
@@ -343,8 +347,12 @@ function ChatContent({params,question,setQuestion}:{params:ChatRoute;question:st
   }, [params.conversationId,openConversation,sending,indexing]);
 
   return <SafeAreaView style={ui.screen} edges={["top","left","right"]}><KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}><View style={styles.shell}>
-    <View style={styles.header}><AppBrand /><View style={ui.sectionRow}><Heading title="Gia sư AI" /><View style={ui.row}><Pressable accessibilityRole="button" accessibilityLabel="Lịch sử hội thoại" style={styles.iconButton} onPress={() => setHistoryPicker(true)}><AppIcon name="clock" /></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Hội thoại mới" disabled={sending || indexing || opening} style={styles.iconButton} onPress={startNewConversation}><AppIcon name="plus" /></Pressable></View></View>
+    <View style={styles.header}><ScreenTopBar title="Gia sư AI" trailing={<Pressable accessibilityRole="button" accessibilityLabel="Lịch sử hội thoại" style={styles.iconButton} onPress={() => setHistoryPicker(true)}><AppIcon name="clock" /></Pressable>}/>
+      <View style={styles.sourceRow}>
       <Pressable accessibilityRole="button" accessibilityLabel="Chọn nguồn hỏi AI" disabled={sending || indexing || opening} onPress={() => setSourcePicker(true)} style={styles.sourceButton}><View style={[ui.iconTile,{backgroundColor:colors.surface}]}><AppIcon name={scopeKind === "subject" ? "book" : "file"} /></View><View style={{ flex: 1 }}><Text style={ui.caption}>Nguồn học tập</Text><Text numberOfLines={1} style={ui.cardTitle}>{sourceLabel ?? "Chọn môn học hoặc tài liệu"}</Text></View><Text style={ui.eyebrow}>Đổi</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Hội thoại mới" disabled={sending || indexing || opening}
+        style={styles.iconButton} onPress={startNewConversation}><AppIcon name="plus" /></Pressable>
+      </View>
       {lessonScopeActive&&params.topic?<View style={ui.sectionRow}>
         <Text style={[ui.caption,{flex:1}]}>Bài học · {params.topic}</Text>
         {params.taskId?<Pressable accessibilityRole="button" style={ui.textButton} onPress={()=>router.navigate({pathname:"/study/tasks/[id]",params:{id:params.taskId!}})}>
@@ -383,9 +391,13 @@ function ChatContent({params,question,setQuestion}:{params:ChatRoute;question:st
       {!automatic && !activeConversationId && needsIndexing ? <View style={ui.card}><Badge label="Cần chuẩn bị tài liệu" tone="pending" /><Text style={ui.muted}>AI cần đọc nội dung PDF trước khi trả lời. Thao tác này gửi văn bản đến dịch vụ AI và sử dụng quota của tài khoản.</Text><PrimaryButton label="Chuẩn bị PDF cho AI" disabled={!aiReady || sending || opening} loading={indexing} onPress={() => void prepareEmbeddings()} /></View> : null}
       {!emptyChat && !activeConversationId && !needsIndexing && !sourceReady && !documents.loading && !subjectDocuments.loading ? <View style={ui.card}><Text style={ui.muted}>Nguồn đang chọn chưa có văn bản sẵn sàng. Hãy chọn PDF đã xử lý hoặc thêm tài liệu cho môn này.</Text><PrimaryButton label="Đến thư viện PDF" secondary onPress={() => router.push("/(tabs)/documents")} /></View> : null}
       {opening ? <View style={ui.state}><ActivityIndicator color={colors.primary} /><Text style={ui.muted}>Đang mở hội thoại…</Text></View> : null}
-      {!emptyChat && !history && !opening && !documents.loading ? <View style={styles.welcome}><View style={ui.iconTile}><AppIcon name="chat" /></View><Text style={ui.sectionTitle}>Bạn muốn hiểu rõ phần nào?</Text><Text style={[ui.muted,{ textAlign: "center", maxWidth: 400 }]}>Đặt câu hỏi dựa trên tài liệu đang chọn. StudyAI chỉ dẫn nguồn khi tìm được nội dung phù hợp.</Text>{["Giải thích các khái niệm chính trong tài liệu", "Các ý quan trọng cần ghi nhớ là gì?"].map(prompt => <Pressable key={prompt} accessibilityRole="button" disabled={!canAsk} onPress={() => setQuestion(prompt)} style={[styles.prompt, !canAsk && { opacity: 0.5 }]}><Text style={ui.muted}>{prompt}</Text><Text style={ui.eyebrow}>→</Text></Pressable>)}</View> : null}
-      {history?.messages.map(message => <View key={message.id} style={[styles.message,{ alignSelf: message.role === "user" ? "flex-end" : "flex-start", backgroundColor: message.role === "user" ? colors.primary : colors.surface, borderColor: message.role === "user" ? colors.primary : colors.border }]}><Text style={[ui.eyebrow, message.role === "user" && { color: "#EAF4EE" }]}>{message.role === "user" ? "Bạn" : "StudyAI"}</Text><Text selectable style={{ color: message.role === "user" ? colors.surface : colors.text, fontSize: 15, lineHeight: 24 }}>{message.content}</Text>
+      {!emptyChat && !history && !opening && !documents.loading ? <View style={styles.welcome}><StudyMascot size={78}/><Text style={ui.sectionTitle}>Bạn muốn hiểu rõ phần nào?</Text>{["Giải thích các khái niệm chính trong tài liệu", "Các ý quan trọng cần ghi nhớ là gì?"].map(prompt => <Pressable key={prompt} accessibilityRole="button" disabled={!canAsk} onPress={() => setQuestion(prompt)} style={[styles.prompt, !canAsk && { opacity: 0.5 }]}><Text style={ui.muted}>{prompt}</Text><Text style={ui.eyebrow}>→</Text></Pressable>)}</View> : null}
+      {history?.messages.map(message => <View key={message.id} style={[styles.bubbleRow,message.role==="user"&&styles.userRow]}>
+        {message.role!=="user"?<StudyMascot size={35}/>:null}
+        <View style={[styles.message,message.role==="user"?styles.userMessage:styles.tutorMessage]}>
+          <Text selectable style={styles.messageText}>{message.content}</Text>
         {message.sources.map(source => <Pressable key={source.chunk_id} accessibilityRole="button" accessibilityLabel={`Mở nguồn ${source.document_title}, trang ${source.page_start}`} disabled={openingCitation !== null} style={styles.citation} onPress={() => void openCitation(source)}><Text style={ui.eyebrow}>{openingCitation === source.chunk_id ? "Đang mở trang nguồn…" : `${source.document_title} · trang ${source.page_start === source.page_end ? source.page_start : `${source.page_start}–${source.page_end}`} →`}</Text></Pressable>)}
+        </View>
       </View>)}
       {sending ? <View style={[ui.card,{ alignSelf: "flex-start" }]}><View style={ui.row}><ActivityIndicator color={colors.primary} /><Text style={ui.muted}>Đang đọc nguồn và trả lời…</Text></View></View> : null}
       {error ? <Text accessibilityRole="alert" style={ui.error}>{friendlyError(error)}</Text> : null}
@@ -393,6 +405,16 @@ function ChatContent({params,question,setQuestion}:{params:ChatRoute;question:st
       {unsyncedHistoryId ? <PrimaryButton label="Tải lại lịch sử" secondary loading={opening} disabled={sending || indexing} onPress={() => void openConversation(unsyncedHistoryId)} /> : null}
     </ScrollView>
     <View style={styles.composer}>
+      {history?.messages.length? <View style={styles.followUps}>
+        {[
+          ["Ví dụ cụ thể","Cho mình một ví dụ cụ thể dựa trên tài liệu để hiểu phần vừa giải thích."],
+          ["Giải thích đơn giản hơn","Giải thích nội dung vừa trao đổi đơn giản hơn, vẫn dựa trên tài liệu."],
+          ["Tóm tắt","Tóm tắt ý chính của phần vừa trao đổi theo tài liệu."],
+        ].map(([label,prompt])=><Pressable key={label} accessibilityRole="button" disabled={!canAsk||sending||opening||indexing}
+          onPress={()=>void sendQuestion(prompt)} style={styles.followUp}>
+          <Text style={ui.eyebrow}>{label}</Text>
+        </Pressable>)}
+      </View>:null}
       {quizDocumentId && (!automatic || (demo.job && !demo.error)) ? <Pressable accessibilityRole="button" disabled={sending || opening || indexing} onPress={openQuizCreator} style={ui.textButton}><Text style={ui.eyebrow}>Tạo bài kiểm tra bằng AI</Text></Pressable> : null}
       <View style={styles.inputRow}>
         <TextInput accessibilityLabel="Câu hỏi cho StudyAI" value={question} onChangeText={setQuestion} placeholder="Soạn câu hỏi về nội dung tài liệu…" placeholderTextColor={colors.muted} multiline maxLength={4000} style={styles.input} />
@@ -413,17 +435,25 @@ function ChatContent({params,question,setQuestion}:{params:ChatRoute;question:st
 }
 
 const styles = StyleSheet.create({
-  shell: { flex: 1, width: "100%", maxWidth: 960, alignSelf: "center", backgroundColor: colors.surface, borderColor: colors.border, borderLeftWidth: 1, borderRightWidth: 1 },
+  shell: { flex: 1, width: "100%", maxWidth: 820, alignSelf: "center", backgroundColor: colors.surface, borderColor: colors.border, borderLeftWidth: 1, borderRightWidth: 1 },
   header: { paddingHorizontal: 16, paddingTop: 10, gap: 8, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: colors.border },
-  iconButton: { width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
-  sourceButton: { padding: 8, paddingRight: 14, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.primarySoft, flexDirection: "row", alignItems: "center", gap: 12 },
+  iconButton: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
+  sourceRow: { flexDirection:"row",alignItems:"center",gap:6 },
+  sourceButton: { flex:1,minWidth:0,padding:6,paddingRight:10,borderRadius:14,backgroundColor:"#EAF3FB",flexDirection:"row",alignItems:"center",gap:8 },
   messages: { flexGrow: 1, padding: 16, gap: 14, paddingBottom: 24, backgroundColor: colors.background },
   welcome: { alignItems: "center", paddingVertical: 24, gap: 14 },
   prompt: { padding: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 12, width: "100%", maxWidth: 480, flexDirection: "row", justifyContent: "space-between", gap: 12 },
-  message: { maxWidth: "90%", padding: 15, borderRadius: 16, gap: 8, borderWidth: 1 },
-  citation: { minHeight: 44, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.primarySoft, justifyContent: "center" },
+  bubbleRow:{flexDirection:"row",alignItems:"flex-start",gap:6},
+  userRow:{justifyContent:"flex-end"},
+  message:{maxWidth:"85%",flexShrink:1,padding:12,borderRadius:18,gap:8},
+  userMessage:{backgroundColor:"#D7F4E7",borderTopRightRadius:5},
+  tutorMessage:{backgroundColor:"#F1F5F4",borderTopLeftRadius:5},
+  messageText:{color:colors.text,fontSize:15,lineHeight:23},
+  citation: { minHeight: 44, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, backgroundColor: colors.surface, justifyContent: "center" },
   composer: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 10, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border, gap: 6 },
-  inputRow: { flexDirection: "row", alignItems: "flex-end", padding: 8, gap: 8, borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.surface },
+  followUps: { flexDirection:"row",flexWrap:"wrap",gap:5 },
+  followUp: { minHeight:38,borderRadius:14,borderWidth:1,borderColor:colors.border,paddingHorizontal:9,justifyContent:"center",backgroundColor:colors.mintTint },
+  inputRow: { flexDirection: "row", alignItems: "flex-end", padding: 4, gap: 6, borderWidth: 1, borderColor: colors.border, borderRadius: 28, backgroundColor: colors.surface },
   input: { flex: 1, minHeight: 48, maxHeight: 120, fontSize: 15, lineHeight: 22, color: colors.text, padding: 10, textAlignVertical: "top" },
   segment: { minHeight: 46, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.border, flex: 1, alignItems: "center" },
   selected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },

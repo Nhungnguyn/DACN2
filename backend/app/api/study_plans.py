@@ -9,11 +9,11 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user, get_db
 from app.core.config import settings
-from app.models.study import Quiz, QuizQuestion, Subject, User
+from app.models.study import Document, Quiz, QuizQuestion, Subject, User
 from app.models.flashcards import Flashcard, FlashcardDeck
 from app.models.study_plans import StudyLessonContent, StudyPlan, StudyTask, StudySession
-from app.schemas.study_curriculum import CurriculumAdvance, CurriculumDraft, CurriculumEdits, CurriculumInput, CurriculumQuote, LessonContentUpdate, LessonView
-from app.schemas.study_plans import AdaptationApproval, CalendarDay, DashboardResponse, PlanCommit, PlanInput, PlanPreview, PlanResponse, PlanUpdate, PlannerStatus, QuizReview, Recommendation, SessionResponse, StudyGoalInput, TaskResponse, TaskUpdate, VersionInput
+from app.schemas.study_curriculum import CurriculumAdvance, CurriculumDraft, CurriculumEdits, CurriculumInput, CurriculumQuote, LessonContentUpdate, LessonDetail, LessonView
+from app.schemas.study_plans import AdaptationApproval, CalendarDay, DashboardResponse, PlanCommit, PlanInput, PlanOutline, PlanPreview, PlanResponse, PlanUpdate, PlannerStatus, QuizReview, Recommendation, SessionResponse, StudyGoalInput, TaskResponse, TaskReschedule, TaskUpdate, VersionInput
 from app.services import study_adaptation
 from app.services import study_plans as service
 from app.services import study_curriculum as curriculum
@@ -94,7 +94,8 @@ def advance_curriculum(identifier: UUID, payload: CurriculumAdvance, request: Re
     if state["scope"] != allowed_scope or single != getattr(request.app.state, "curriculum_single", False):
         raise HTTPException(403, "Phạm vi này chưa được duyệt cho phiên Gemini hiện tại.")
     return curriculum.advance(db, user.id, identifier, payload.expected_successful_calls,
-                              getattr(request.app.state, "curriculum_generate", None), confirm_topics=payload.confirm_topics)
+                              getattr(request.app.state, "curriculum_generate", None), confirm_topics=payload.confirm_topics,
+                              priority_topics=payload.priority_topics)
 
 
 @router.post("/curricula/{identifier}/preview", response_model=CurriculumDraft)
@@ -110,10 +111,22 @@ def publish_curriculum(identifier: UUID, payload: CurriculumEdits, user: Owner, 
     return curriculum.edit_or_publish(db, user.id, identifier, payload.lessons, publish=True, order=payload.order)
 
 
-@router.get("/tasks/{task_id}/lesson", response_model=LessonView)
+@router.get("/tasks/{task_id}/lesson", response_model=LessonDetail)
 def task_lesson(task_id: UUID, user: Owner, db: Database):
     lesson = curriculum.lesson_for_task(db, user.id, task_id)
-    return {key: value for key, value in lesson.items() if key != "source_chunk_ids"}
+    prerequisites = []
+    if lesson["requires"]:
+        task = service.owned_task(db, task_id, user.id)
+        prefix = task.resource_key.rsplit(":", 1)[0]
+        keys = [f"{prefix}:{number}" for number in lesson["requires"]]
+        rows = db.scalars(select(StudyTask).where(
+            StudyTask.user_id == user.id, StudyTask.plan_id == task.plan_id,
+            StudyTask.is_active.is_(True), StudyTask.resource_key.in_(keys),
+        ))
+        by_key = {row.resource_key: row for row in rows}
+        prerequisites = [{"task_id": by_key[key].id, "title": by_key[key].title,
+                          "completed": by_key[key].status == "completed"} for key in keys if key in by_key]
+    return {key: value for key, value in lesson.items() if key in LessonView.model_fields} | {"prerequisites": prerequisites}
 
 
 @router.patch("/tasks/{task_id}/lesson", response_model=LessonView)
@@ -129,7 +142,7 @@ def update_task_lesson(task_id: UUID, payload: LessonContentUpdate, user: Owner,
     saved.content = saved.content | payload.model_dump(exclude_unset=True)
     service.commit(db)
     lesson = curriculum.lesson_for_task(db, user.id, task_id)
-    return {key: value for key, value in lesson.items() if key != "source_chunk_ids"}
+    return {key: value for key, value in lesson.items() if key in LessonView.model_fields}
 
 
 @router.post("/tasks/{task_id}/flashcards", response_model=UUID)
@@ -207,22 +220,95 @@ def adaptation(plan_id: UUID, user: Owner, db: Database):
     return study_adaptation.preview(db, user.id, service.owned_plan(db, plan_id, user.id))
 
 
+@router.get("/assessments")
+def assessments(user: Owner, db: Database, subject_id: UUID | None = None, plan_id: UUID | None = None):
+    query = (
+        select(StudyTask, Subject.name)
+        .join(StudyPlan, StudyPlan.id == StudyTask.plan_id)
+        .join(Subject, Subject.id == StudyPlan.subject_id)
+        .where(StudyTask.user_id == user.id, StudyPlan.user_id == user.id, Subject.user_id == user.id,
+               StudyTask.is_active.is_(True), StudyTask.resource_key.startswith("gemini:"))
+        .order_by(StudyPlan.exam_date, StudyPlan.id, StudyTask.priority.desc(), StudyTask.id)
+    )
+    if subject_id is not None:
+        owned_subject(db, subject_id, user.id)
+        query = query.where(Subject.id == subject_id)
+    if plan_id is not None:
+        service.owned_plan(db, plan_id, user.id)
+        query = query.where(StudyPlan.id == plan_id)
+    rows = db.execute(query).all()
+    evidence = study_adaptation.quiz_evidence(db, user.id, [task for task, _ in rows])
+    return [study_adaptation.task_assessment(task, evidence) | {"subject_name": subject_name}
+            for task, subject_name in rows]
+
+
 @router.post("/plans/{plan_id}/adaptation", response_model=PlanResponse)
 def apply_adaptation(plan_id: UUID, payload: AdaptationApproval, user: Owner, db: Database):
     return study_adaptation.apply(db, user.id, plan_id, payload.fingerprint)
 
 
 @router.get("/plans/{plan_id}/tasks",response_model=list[TaskResponse])
-def tasks(plan_id: UUID,user: Owner,db: Database,day: date|None=None,unscheduled: bool=False,limit: int=Query(50,ge=1,le=100),offset: int=Query(0,ge=0)):
+def tasks(plan_id: UUID,user: Owner,db: Database,day: date|None=None,unscheduled: bool=False,limit: int=Query(50,ge=1,le=100),offset: int=Query(0,ge=0),unfinished: bool=False):
     plan=service.owned_plan(db,plan_id,user.id)
     query=select(StudyTask).where(StudyTask.plan_id==plan.id,StudyTask.user_id==user.id,StudyTask.is_active.is_(True))
     if day is not None:
         query=query.where(StudyTask.scheduled_for==day)
     if unscheduled:
         query=query.where(StudyTask.scheduled_for.is_(None),StudyTask.status!="completed")
-    rows=db.scalars(query.order_by(StudyTask.scheduled_for,StudyTask.priority.desc(),StudyTask.id).offset(offset).limit(limit)).all()
+    if unfinished:
+        query=query.where(StudyTask.status!="completed")
+    day_order=StudyTask.scheduled_for.nulls_last() if unfinished else StudyTask.scheduled_for
+    rows=db.scalars(query.order_by(day_order,StudyTask.priority.desc(),StudyTask.id).offset(offset).limit(limit)).all()
     subject_name=owned_subject(db,plan.subject_id,user.id).name
     return [service.task_response(db,task,plan,subject_name=subject_name) for task in rows]
+
+
+@router.get("/plans/{plan_id}/outline",response_model=PlanOutline)
+def outline(plan_id: UUID,user: Owner,db: Database):
+    plan=service.owned_plan(db,plan_id,user.id)
+    documents={row.id:row.title for row in db.scalars(select(Document).where(
+        Document.user_id==user.id,Document.subject_id==plan.subject_id,
+        Document.id.in_([UUID(identifier) for identifier in plan.document_ids]),
+    ))}
+    tasks=service.active_tasks(db,user.id,plan.id)
+    generated=any(task.resource_key.startswith("gemini:") for task in tasks)
+    tasks.sort(key=lambda task: (-task.priority,task.id) if generated else (
+        task.scheduled_for or date.max,-task.priority,task.id))
+    lessons=[]
+    topics=set()
+    topic_refs=set()
+    for task in tasks:
+        chapter=None
+        if task.resource_key.startswith("gemini:"):
+            try:
+                content=curriculum.lesson_for_task(db,user.id,task.id)
+            except HTTPException as error:
+                if error.status_code not in {404,409}:
+                    raise
+            else:
+                raw_titles=content.get("topic_titles", [])
+                titles=[title.strip() for title in raw_titles
+                        if isinstance(title,str) and title.strip()] if isinstance(raw_titles,list) else []
+                topics.update(title.casefold() for title in titles)
+                raw_refs=content.get("topic_refs", [])
+                if isinstance(raw_refs,list):
+                    topic_refs.update(ref for ref in raw_refs
+                                      if isinstance(ref,int) and not isinstance(ref,bool) and ref>0)
+                chapter=titles[0] if titles else None
+        lessons.append({"id":task.id,"title":task.title,"status":task.status,"chapter":chapter,
+                        "duration_minutes":task.duration_minutes,"scheduled_for":task.scheduled_for})
+    activity=dict(db.execute(select(StudySession.task_id,func.max(StudySession.created_at)).where(
+        StudySession.user_id==user.id, StudySession.task_id.in_([task.id for task in tasks]),
+        ((StudySession.from_status!=StudySession.to_status)|(StudySession.reported_minutes.is_not(None))),
+    ).group_by(StudySession.task_id)).all())
+    started=[task for task in tasks if task.status=="in_progress"]
+    recent_started=[task for task in started if task.id in activity]
+    resume=(max(recent_started,key=lambda task:activity[task.id],default=None) or next(iter(started),None)
+            or next((task for task in tasks if task.status!="completed"),None))
+    return {"documents":[{"id":UUID(identifier),"title":documents[UUID(identifier)]}
+                         for identifier in plan.document_ids if UUID(identifier) in documents],
+            "lessons":lessons,"topic_count":len(topic_refs or topics),"last_activity_at":max(activity.values(),default=None),
+            "resume_task_id":resume.id if resume else None}
 
 
 @router.get("/plans/{plan_id}/calendar",response_model=list[CalendarDay])
@@ -265,6 +351,11 @@ def task_detail(task_id: UUID,user: Owner,db: Database):
 @router.post("/tasks/{task_id}/progress",response_model=SessionResponse)
 def progress(task_id: UUID,payload: TaskUpdate,user: Owner,db: Database):
     return service.update_task(db,user.id,task_id,payload)
+
+
+@router.post("/tasks/{task_id}/reschedule",response_model=SessionResponse)
+def move_task(task_id: UUID,payload: TaskReschedule,user: Owner,db: Database):
+    return service.reschedule_task(db,user.id,task_id,payload)
 
 
 @router.get("/plans/{plan_id}/sessions",response_model=list[SessionResponse])

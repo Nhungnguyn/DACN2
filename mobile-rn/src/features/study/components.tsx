@@ -4,7 +4,7 @@ import { router } from "expo-router";
 import { useAuth } from "../../auth/AuthContext";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { studyApi,type Activity,type StudyTask,type TaskStatus,type Recommendation } from "../../services/studyPlans";
-import { Badge, DevelopmentNotice,Heading,RemoteState,StudyScreen,ui } from "../library/components/LibraryUI";
+import { Badge, DevelopmentNotice,Heading,RemoteState,StudyCard,StudyScreen,ui } from "../library/components/LibraryUI";
 import { useRemote } from "../library/hooks/useRemote";
 import { AppIcon } from "../../components/AppIcon";
 import { formatStudyDate } from "./dateMath";
@@ -24,8 +24,8 @@ export function StudyGate({children}:PropsWithChildren){
   return children;
 }
 
-export function TaskCard({task,continueStudy=false}:{task:StudyTask;continueStudy?:boolean}){
-  return <View style={ui.card}>
+export function LessonCard({task,continueStudy=false,onMove}:{task:StudyTask;continueStudy?:boolean;onMove?:()=>void}){
+  return <StudyCard>
     <View style={[ui.row,{flexWrap:"nowrap",alignItems:"flex-start"}]}>
       <View style={ui.iconTile}><AppIcon name={task.activity==="read_pdf"?"book":"cards"}/></View>
       <View style={{flex:1,gap:4}}>
@@ -41,7 +41,8 @@ export function TaskCard({task,continueStudy=false}:{task:StudyTask;continueStud
       : <Pressable accessibilityRole="button" style={ui.textButton} onPress={()=>router.push({pathname:"/study/tasks/[id]",params:{id:task.id}})}>
         <Text style={ui.eyebrow}>Mở nhiệm vụ</Text>
       </Pressable>}
-  </View>;
+    {onMove?<PrimaryButton label="Dời lịch bài này" secondary onPress={onMove}/>:null}
+  </StudyCard>;
 }
 
 type Resource=Pick<Recommendation,"activity"|"document_id"|"quiz_id"|"question_id"|"flashcard_id"|"source_page">;

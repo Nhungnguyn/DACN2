@@ -118,13 +118,16 @@ def task_response(db,task,plan=None,now=None,subject_name=None):
         "is_overdue":task.scheduled_for is not None and task.scheduled_for<today and task.status!="completed"})
 
 
-def capacity_for(db,user_id,payload,now,exclude_plan=None):
+def capacity_for(db,user_id,payload,now,exclude_plan=None,*,only_day=None):
     today = local_today(now,payload.timezone)
     other_plans = db.scalars(select(StudyPlan).where(StudyPlan.user_id==user_id,StudyPlan.exam_date>today)).all()
     if any(plan.id!=exclude_plan and plan.timezone!=payload.timezone for plan in other_plans):
         raise HTTPException(409,"Các kế hoạch đang hoạt động cần dùng cùng múi giờ để kiểm soát tổng thời lượng.")
-    booked = db.scalars(select(StudyTask).where(StudyTask.user_id==user_id,StudyTask.is_active.is_(True),
-        StudyTask.scheduled_for>=today,StudyTask.scheduled_for<payload.exam_date)).all()
+    query = select(StudyTask).where(StudyTask.user_id==user_id,StudyTask.is_active.is_(True),
+        StudyTask.scheduled_for>=today,StudyTask.scheduled_for<payload.exam_date)
+    if only_day is not None:
+        query = query.where(StudyTask.scheduled_for==only_day)
+    booked = db.scalars(query).all()
     booked = [task for task in booked if task.plan_id!=exclude_plan or task.status=="completed"]
     occupied = {}
     completed_today = 0
@@ -133,6 +136,8 @@ def capacity_for(db,user_id,payload,now,exclude_plan=None):
         if task.scheduled_for==today and task.status=="completed":
             completed_today += task.duration_minutes
     capacities = daily_capacity(now,payload.timezone,payload.exam_date,payload.daily_minutes,completed_today=completed_today)
+    if only_day is not None:
+        capacities = {only_day: capacities[only_day]}
     for day in capacities:
         for plan in other_plans:
             if plan.id!=exclude_plan and day<plan.exam_date:
@@ -252,8 +257,17 @@ def project_update(db, user_id, identifier, payload, now, *, preview=False):
         from app.services import study_curriculum
 
         numbered = {int(task.resource_key.rsplit(":", 1)[-1]): task for task in tasks}
-        lessons = [study_curriculum.lesson_for_task(db, user_id, task.id) for _, task in sorted(numbered.items())]
-        edits = [LessonEdit(title=task.title, minutes=task.duration_minutes) for _, task in sorted(numbered.items())]
+        ordered_tasks = sorted(numbered.items())
+        lessons = [study_curriculum.lesson_for_task(db, user_id, task.id) for _, task in ordered_tasks]
+        goal_changed = previous_goal is None or (
+            previous_goal.target_score_tenths != payload.goal.target_score_tenths
+            or previous_goal.knowledge_level != payload.goal.knowledge_level
+        )
+        edits = [
+            LessonEdit(title=task.title, minutes=study_curriculum.default_lesson_minutes(lesson, payload.goal)
+                       if goal_changed else task.duration_minutes)
+            for (_, task), lesson in zip(ordered_tasks, lessons)
+        ]
         order = sorted(numbered, key=lambda number: -numbered[number].priority)
         _, assigned, _ = study_curriculum.schedule(db, user_id, plan.id, payload, lessons, edits, existing=tasks, order=order, now=now)
     else:
@@ -273,15 +287,17 @@ def update_plan(db,user_id,identifier,payload):
     plan, payload, previous_goal, tasks, assigned, generated = project_update(db, user_id, identifier, payload, now)
     if payload.preview_fingerprint:
         require_current_preview(payload, schedule_preview(payload, assigned, tasks, plan.version))
-    new_days = {item.key: day for item, day in assigned} if generated else {}
+    new_assignments = {item.key: (item, day) for item, day in assigned} if generated else {}
     for task in tasks:
         if task.status=="completed":
             continue
         if generated:
-            day = new_days[task.resource_key]
-            if day != task.scheduled_for:
-                append_event(db, task, to_status=task.status, new_date=day, reason="Dời lịch sau khi xác nhận mục tiêu mới.")
+            item, day = new_assignments[task.resource_key]
+            if day != task.scheduled_for or item.minutes != task.duration_minutes:
+                append_event(db, task, to_status=task.status, new_date=day,
+                             reason="Điều chỉnh thời lượng/lịch sau khi xác nhận mục tiêu mới.")
                 task.scheduled_for = day
+                task.duration_minutes = item.minutes
                 task.version += 1
         else:
             append_event(db,task,to_status=task.status,new_date=task.scheduled_for,reason="Lưu trữ nhiệm vụ cũ khi chỉnh kế hoạch; không xóa lịch sử.")
@@ -298,6 +314,17 @@ def update_plan(db,user_id,identifier,payload):
     return plan_response(db,plan,now)
 
 
+def earliest_review_day(db, task, today, zone):
+    if not task.flashcard_id:
+        return today
+    from app.models.flashcards import Flashcard
+    card = db.scalar(select(Flashcard).where(Flashcard.id==task.flashcard_id,Flashcard.user_id==task.user_id))
+    if card is None:
+        return today
+    due = card.due_at if card.due_at.tzinfo else card.due_at.replace(tzinfo=timezone.utc)
+    return max(today,local_today(due,zone))
+
+
 def reschedule(db,user_id,identifier,expected_version):
     lock_owner(db,user_id)
     plan = owned_plan(db,identifier,user_id)
@@ -312,13 +339,7 @@ def reschedule(db,user_id,identifier,expected_version):
     tasks = [task for task in all_tasks if task.status!="completed"]
     candidate_by_key = {}
     for task in tasks:
-        earliest = today
-        if task.flashcard_id:
-            from app.models.flashcards import Flashcard
-            card = db.scalar(select(Flashcard).where(Flashcard.id==task.flashcard_id,Flashcard.user_id==user_id))
-            if card:
-                due = card.due_at if card.due_at.tzinfo else card.due_at.replace(tzinfo=timezone.utc)
-                earliest = max(today,local_today(due,plan.timezone))
+        earliest = earliest_review_day(db,task,today,plan.timezone)
         overdue = task.status=="missed" or (task.scheduled_for is not None and task.scheduled_for<today)
         candidate_by_key[task.resource_key] = Candidate(task.resource_key,task.title,task.activity,task.duration_minutes,
             task.priority+(100 if overdue else 0),task.reason,earliest)
@@ -345,12 +366,71 @@ def reschedule(db,user_id,identifier,expected_version):
     return plan_response(db,plan,now)
 
 
+TASK_MOVED_REASON = "Người học dời lịch bài học."
+
+
+def check_lesson_move(db, owner, task, day):
+    from app.services import study_curriculum
+
+    prefix, number = task.resource_key.rsplit(":",1)
+    lesson = study_curriculum.lesson_for_task(db,owner,task.id)
+    by_key = {row.resource_key:row for row in active_tasks(db,owner,task.plan_id)}
+    for requirement in lesson["requires"]:
+        before = by_key.get(f"{prefix}:{requirement}")
+        if before is None or (before.status!="completed" and (before.scheduled_for is None or before.scheduled_for>day)):
+            raise HTTPException(409,"Hãy xếp lịch bài tiên quyết trước hoặc cùng ngày với bài này.")
+    for another in by_key.values():
+        if another.id==task.id or not another.resource_key.startswith(f"{prefix}:") or another.scheduled_for is None or another.scheduled_for>=day:
+            continue
+        dependent = study_curriculum.lesson_for_task(db,owner,another.id)
+        if int(number) in dependent["requires"]:
+            raise HTTPException(409,"Ngày mới nằm sau lịch của bài phụ thuộc. Hãy chọn ngày sớm hơn.")
+
+
+def reschedule_task(db,user_id,identifier,payload):
+    lock_owner(db,user_id)
+    task = owned_task(db,identifier,user_id)
+    previous = db.scalar(select(StudySession).where(StudySession.user_id==user_id,StudySession.request_id==payload.request_id))
+    if previous:
+        if (previous.task_id,previous.task_version,previous.new_date,previous.reason)!=(
+            task.id,payload.expected_version,payload.day,TASK_MOVED_REASON
+        ):
+            raise HTTPException(409,"Mã gửi lại không khớp lần cập nhật trước.")
+        return previous
+    if not task.is_active or task.status=="completed" or task.version!=payload.expected_version:
+        raise HTTPException(409,"Chỉ có thể dời lịch bài đang hoạt động và chưa hoàn thành. Hãy tải lại lịch.")
+    plan = owned_plan(db,task.plan_id,user_id)
+    now = clock()
+    today = local_today(now,plan.timezone)
+    if not today<=payload.day<plan.exam_date or (plan.exam_date-today).days>180:
+        raise HTTPException(422,"Ngày học mới phải từ hôm nay đến trước ngày thi.")
+    if task.scheduled_for==payload.day:
+        raise HTTPException(422,"Hãy chọn ngày khác với ngày học hiện tại.")
+    if earliest_review_day(db,task,today,plan.timezone)>payload.day:
+        raise HTTPException(422,"Hãy chọn ngày bằng hoặc sau ngày thẻ đến hạn.")
+    plan_input = PlanInput.model_validate(plan,from_attributes=True)
+    capacities,occupied,_ = capacity_for(db,user_id,plan_input,now,only_day=payload.day)
+    if occupied.get(payload.day,0)+task.duration_minutes>capacities[payload.day]:
+        raise HTTPException(409,"Ngày này không còn đủ thời lượng học. Hãy chọn ngày khác.")
+    if task.resource_key.startswith("gemini:"):
+        check_lesson_move(db,user_id,task,payload.day)
+    status = "not_started" if task.status=="missed" else task.status
+    event = append_event(db,task,to_status=status,new_date=payload.day,request_id=payload.request_id,reason=TASK_MOVED_REASON)
+    task.scheduled_for = payload.day
+    task.status = status
+    task.version += 1
+    plan.version += 1
+    commit(db)
+    db.refresh(event)
+    return event
+
+
 def update_task(db,user_id,identifier,payload):
     lock_owner(db,user_id)
     task = owned_task(db,identifier,user_id)
     previous = db.scalar(select(StudySession).where(StudySession.user_id==user_id,StudySession.request_id==payload.request_id))
     if previous:
-        if previous.task_id!=task.id or previous.to_status!=payload.status or previous.task_version!=payload.expected_version or previous.reported_minutes!=payload.actual_minutes:
+        if previous.reason==TASK_MOVED_REASON or previous.task_id!=task.id or previous.to_status!=payload.status or previous.task_version!=payload.expected_version or previous.reported_minutes!=payload.actual_minutes:
             raise HTTPException(409,"Mã gửi lại không khớp lần cập nhật trước.")
         return previous
     if not task.is_active or task.version!=payload.expected_version:

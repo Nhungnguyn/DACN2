@@ -3,17 +3,18 @@ import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from
 import { router } from "expo-router";
 import { useAuth } from "../../../auth/AuthContext";
 import { PrimaryButton } from "../../../components/PrimaryButton";
-import { AppIcon } from "../../../components/AppIcon";
+import { AppIcon, type IconName } from "../../../components/AppIcon";
 import { libraryApi, type StudyDocument } from "../../../services/library";
 import { chatApi } from "../../../services/chat";
-import { studyApi, type Plan } from "../../../services/studyPlans";
+import { studyApi } from "../../../services/studyPlans";
 import { colors, layout } from "../../../theme";
-import { deviceTimezone, formatStudyDate } from "../../study/dateMath";
-import { planIsComplete, selectHomePlan, nextStudyTask } from "../../study/planSelection";
-import { Badge, Progress, RemoteState, SectionHeading, StudyScreen, ui } from "../components/LibraryUI";
+import { formatStudyDate } from "../../study/dateMath";
+import { listStudyPlans, loadPlanDay, planIsComplete, selectHomePlan, nextStudyTask } from "../../study/planSelection";
+import { Progress, RemoteState, SectionHeading, StudyScreen, ui } from "../components/LibraryUI";
 import { canUseQuizSource, QuizSourcePicker } from "../components/QuizSourcePicker";
 import { useRemote } from "../hooks/useRemote";
 import { documentState } from "../presentation";
+import { StudyMascot } from "../../../components/StudyIllustrations";
 
 export default function HomeScreen() {
   const { user, runAuthenticated } = useAuth();
@@ -22,7 +23,7 @@ export default function HomeScreen() {
   const compact = width < 360;
   const desktop = Platform.OS === "web" && width >= layout.desktopBreakpoint;
   const displayName = user?.display_name?.trim();
-  const greeting = displayName ? `Chào ${displayName}!` : "Chào bạn!";
+  const greeting = displayName ? `Xin chào, ${displayName}!` : "Xin chào, bạn!";
   const overview = useRemote(useCallback(() => runAuthenticated(token => libraryApi.overview(token)), [runAuthenticated]));
   const hasDocuments = (overview.data?.document_count ?? 0) > 0;
   const subjects = useRemote(useCallback(() => hasDocuments
@@ -30,88 +31,102 @@ export default function HomeScreen() {
   const activity = useRemote(useCallback(() => hasDocuments
     ? runAuthenticated(token => chatApi.conversations(token)) : Promise.resolve([]), [hasDocuments, runAuthenticated]));
   const study = useRemote(useCallback(async () => {
-    if (!hasDocuments) return null;
     const status = await runAuthenticated(token => studyApi.status(token));
-    if (!status.enabled) return { enabled: false, plans: [], dashboard: null };
-    const allPlans: Plan[] = [];
-    const dashboard = runAuthenticated(token => studyApi.dashboard(token, deviceTimezone()));
-    const plans = (async () => {
-      for (let offset = 0; ; offset += 50) {
-        const page = await runAuthenticated(token => studyApi.plans(token, offset));
-        allPlans.push(...page);
-        if (page.length < 50) return allPlans;
-      }
-    })();
-    const [today, savedPlans] = await Promise.all([dashboard, plans]);
-    return { enabled: true, plans: savedPlans, dashboard: today };
-  }, [hasDocuments, runAuthenticated]));
-  const dashboard = !study.error ? study.data?.dashboard : null;
-  const plan = selectHomePlan(!study.error ? study.data?.plans ?? [] : [], dashboard?.tasks ?? []);
+    const plan = status.enabled ? selectHomePlan(await listStudyPlans(runAuthenticated)) : undefined;
+    return { enabled: status.enabled, plan };
+  }, [runAuthenticated]));
+  const plan = !study.error ? study.data?.plan : undefined;
   const completed = !!plan && planIsComplete(plan);
-  const todayTasks = dashboard?.tasks.filter(task => task.plan_id === plan?.id && task.scheduled_for === dashboard.today) ?? [];
-  const next = !completed ? nextStudyTask(todayTasks) : undefined;
+  const agenda = useRemote(useCallback(async () => {
+    if (!plan || planIsComplete(plan)) return null;
+    const tasks = await loadPlanDay(runAuthenticated, plan);
+    const next = nextStudyTask(tasks);
+    const remaining = !next && plan.days_remaining > 0
+      ? (await runAuthenticated(token => studyApi.tasks(token, plan.id, { unfinished: true, limit: 1 })))[0]
+      : undefined;
+    return { planId: plan.id, version: plan.version, tasks, next, remaining };
+  }, [plan, runAuthenticated]));
+  const schedule = agenda.data?.planId === plan?.id && agenda.data?.version === plan?.version ? agenda.data : null;
+  const next = schedule?.next;
+  const remaining = schedule?.remaining;
   const generatedId = plan?.generated ? String(plan.id) : "";
   const assessment = useRemote(useCallback(async () => generatedId
-    ? { id: generatedId, data: await runAuthenticated(token => studyApi.adaptation(token, generatedId)) }
+    ? { id: generatedId, data: await runAuthenticated(token => studyApi.assessments(token, { planId: generatedId })) }
     : null, [generatedId, runAuthenticated]));
   const reviews = !assessment.error && assessment.data?.id === generatedId
-    ? assessment.data?.data.reviews.filter(item => item.level === "review").slice(0, 2) ?? [] : [];
+    ? assessment.data.data.filter(item => item.level === "review").slice(0, 2) : [];
   const recent = overview.data?.recent_documents ?? [];
   const quizSource = !overview.loading && !overview.error && overview.data?.document_count === 1
     && recent.length === 1 && canUseQuizSource(recent[0]) ? recent[0] : undefined;
   const showLibrary = hasDocuments && !plan && !study.loading;
   const subjectNames = new Map(subjects.data?.map(subject => [subject.id, subject.name]));
   const openPlan = (id: string) => router.push({ pathname: "/study/plans/[id]", params: { id } });
+  const openTask = (id: string) => router.push({ pathname: "/study/tasks/[id]", params: { id } });
   function openQuiz(document: StudyDocument) {
     setSelectingPdf(false);
     router.push({ pathname: "/learning/create-quiz", params: { documentId: document.id } });
   }
-  const welcomeCard = overview.data && !overview.error && !hasDocuments ? <View style={[ui.card, styles.welcomeCard, desktop && styles.desktopCreate]}>
-      <View style={[ui.iconTile,{backgroundColor:colors.surface}]}><AppIcon name="file"/></View>
-      <Text style={ui.sectionTitle}>Bắt đầu từ tài liệu của bạn</Text>
-      <Text style={ui.muted}>Chọn môn học và thêm PDF để đọc, ôn tập hoặc lập kế hoạch trước kỳ thi.</Text>
-      <PrimaryButton label="Thêm tài liệu" onPress={() => router.push({ pathname: "/(tabs)/documents", params: { add: "1" } })} />
+  const welcomeCard = overview.data && !overview.error && !hasDocuments && !plan ? <View style={[ui.card, styles.onboarding]}>
+      <Text style={styles.bannerTitle}>Bắt đầu từ tài liệu của bạn</Text>
+      <Text style={styles.bannerCaption}>Thêm PDF để đọc, hỏi đáp và ôn theo môn.</Text>
+      <BannerButton label="Thêm tài liệu" onPress={() => router.push({ pathname: "/(tabs)/documents", params: { add: "1" } })} />
     </View> : null;
-  const createCard = hasDocuments && study.data?.enabled && !study.error && !plan ? <View style={[ui.card, styles.welcomeCard, desktop && styles.desktopCreate]}>
-    <View style={desktop ? styles.desktopCreateHeading : undefined}>
-      <View style={[ui.iconTile,{backgroundColor:colors.surface}]}><AppIcon name="route"/></View>
-      {desktop ? <Text style={ui.sectionTitle}>Lên kế hoạch học cho kỳ thi</Text> : null}
-    </View>
-      {!desktop ? <Text style={ui.sectionTitle}>Lên kế hoạch học cho kỳ thi</Text> : null}
-      <Text style={ui.muted}>Chọn tài liệu, mục tiêu và thời lượng để xếp lịch từng bài.</Text>
-      <PrimaryButton label="Tạo lộ trình học tập" onPress={() => router.push("/study/new")} />
+  const createCard = hasDocuments && study.data?.enabled && !study.error && !plan ? <View style={[ui.card, styles.onboarding]}>
+    <Text style={styles.bannerTitle}>Lên kế hoạch học cho kỳ thi</Text>
+    <Text style={styles.bannerCaption}>Xếp lịch theo mục tiêu và thời gian bạn có.</Text>
+    <BannerButton label="Tạo lộ trình học tập" onPress={() => router.push("/study/new")} />
     </View> : null;
-  const planCard = plan ? <View style={desktop ? styles.desktopColumns : ui.grid}>
-      {!completed ? <View style={[ui.card, styles.todayCard, desktop ? styles.mainColumn : { flexBasis: width < 768 ? "100%" : 310, flexGrow: 1 }]}>
-        <View style={[ui.row, { flexWrap: "nowrap" }]}>
-          <View style={[ui.iconTile, { backgroundColor: colors.surface }]}><AppIcon name="book" /></View>
-          <Text style={ui.sectionTitle}>Bài học hôm nay</Text>
+  const todayCard = plan && !completed ? <View style={styles.section}>
+        <SectionHeading title="Bài học hôm nay" />
+        <RemoteState loading={agenda.loading && !schedule} error={agenda.error} onRetry={() => void agenda.reload()} />
+        <View style={[ui.card, styles.todayCard]}>
+        {!agenda.error && next ? <>
+          <View style={styles.lessonLine}>
+            <View style={ui.iconTile}><AppIcon name="book" /></View>
+            <View style={styles.listText}><Text style={ui.cardTitle}>{next.title}</Text>
+              <Text style={ui.caption}>{next.subject_name} · {next.duration_minutes} phút</Text></View>
+          </View>
+          <PrimaryButton label="Tiếp tục học" onPress={() => openTask(next.id)} />
+        </> : !agenda.error && schedule ? <>
+          <Text style={ui.muted}>{schedule.tasks.length ? "Bạn đã hoàn thành bài trong lịch hôm nay." : "Hôm nay chưa có bài học trong lịch này."}</Text>
+          {remaining ? <>
+            <Text style={ui.cardTitle}>{remaining.title}</Text>
+            <Text style={ui.caption}>{remaining.is_overdue ? "Quá hạn · " : ""}{remaining.scheduled_for
+              ? formatStudyDate(remaining.scheduled_for) : "Chưa xếp lịch"} · {remaining.duration_minutes} phút</Text>
+            <PrimaryButton label="Mở bài tiếp theo" onPress={() => openTask(remaining.id)} />
+          </> : null}
+        </> : null}
         </View>
-        {next ? <>
-          <Text style={ui.cardTitle}>{next.title}</Text>
-          <Text style={ui.muted}>{next.subject_name} · {next.duration_minutes} phút</Text>
-          <PrimaryButton label="Tiếp tục học" onPress={() => router.push({ pathname: "/study/tasks/[id]", params: { id: next.id } })} />
-        </> : <Text style={ui.muted}>{todayTasks.length ? "Bạn đã hoàn thành bài trong lịch hôm nay." : "Hôm nay chưa có bài học trong lịch này."}</Text>}
-      </View> : null}
-      <View style={[ui.card, desktop ? completed ? styles.mainColumn : styles.sideColumn : { flexBasis: width < 768 ? "100%" : 370, flexGrow: 1 }]}>
-        <Badge label={completed ? "Đã hoàn thành lộ trình" : plan.days_remaining > 0 ? "Lộ trình đang học" : "Đã đến hạn thi"} />
-        <Text style={ui.sectionTitle}>{plan.title}</Text>
-        <Text style={ui.muted}>{plan.subject_name} · Thi ngày {formatStudyDate(plan.exam_date)}</Text>
-        <View style={ui.row}>
-          {plan.days_remaining > 0 && !completed ? <Badge label={`Còn ${plan.days_remaining} ngày đến kỳ thi`} /> : null}
-          {plan.goal ? <Badge label={`Mục tiêu ${(plan.goal.target_score_tenths / 10).toLocaleString("vi-VN")}/10`} /> : null}
+      </View> : showLibrary&&study.data?.enabled&&!study.error ? <View style={styles.section}>
+        <SectionHeading title="Bài học hôm nay" />
+        <View style={[ui.card,styles.todayCard]}>
+          <Text style={ui.muted}>Bạn chưa có bài nào trong lịch. Tạo lộ trình để StudyAI xếp bài theo mục tiêu và ngày thi.</Text>
+          <PrimaryButton label="Lập lịch học" secondary onPress={()=>router.push("/study/new")} />
         </View>
-        <Progress value={plan.progress_percent} label="Tiến độ lộ trình" />
-        <Text style={ui.caption}>{plan.completed_tasks}/{plan.total_tasks} bài đã hoàn thành · {plan.progress_percent}%</Text>
-        {completed && plan.reported_minutes !== null ? <Text style={ui.caption}>{plan.reported_minutes} phút học đã ghi nhận</Text> : null}
-        <PrimaryButton secondary label={completed ? "Xem tổng kết lộ trình" : "Xem lịch học"} onPress={() => openPlan(plan.id)} />
+      </View> : null;
+  const planCard = plan ? <View style={[ui.card, styles.onboarding]}>
+    <View style={styles.bannerOrb} pointerEvents="none" />
+    <View style={styles.planHeading}>
+      <View style={styles.listText}>
+        <Text style={styles.bannerCaption}>{completed ? "Đã hoàn thành lộ trình" : plan.days_remaining > 0 ? "Lộ trình đang học" : "Đã đến hạn thi"}</Text>
+        <Text style={styles.bannerTitle}>{plan.title}</Text>
       </View>
-      {completed ? <View style={[ui.card, desktop ? styles.sideColumn : { flexBasis: width < 768 ? "100%" : 310, flexGrow: 1 }]}>
-        <Text style={ui.sectionTitle}>Bước tiếp theo</Text>
-        <PrimaryButton label="Ôn lại kiến thức" onPress={() => router.push("/(tabs)/review")} />
-        <PrimaryButton label="Tạo mục tiêu mới" secondary onPress={() => router.push("/study/new")} />
-      </View> : null}
-    </View> : null;
+      <View style={styles.calendarTile}><AppIcon name={completed ? "target" : "calendar"} color={colors.primaryDark} /></View>
+    </View>
+    <Text style={styles.bannerCaption}>{plan.subject_name} · {plan.days_remaining > 0 && !completed
+      ? `Còn ${plan.days_remaining} ngày` : formatStudyDate(plan.exam_date)}{plan.goal
+      ? ` · Mục tiêu ${(plan.goal.target_score_tenths / 10).toLocaleString("vi-VN")}/10` : ""}</Text>
+    <View style={styles.bannerProgress}>
+      <Progress value={plan.progress_percent} label="Tiến độ lộ trình" />
+      <Text style={styles.bannerCaption}>{plan.completed_tasks}/{plan.total_tasks} bài đã hoàn thành · {plan.progress_percent}%</Text>
+    </View>
+    {completed && plan.reported_minutes !== null ? <Text style={styles.bannerCaption}>{plan.reported_minutes} phút học đã ghi nhận</Text> : null}
+    <BannerButton label={completed ? "Xem tổng kết lộ trình" : "Xem ngay"} onPress={() => openPlan(plan.id)} />
+  </View> : null;
+  const completedActions = completed ? <View style={ui.row}>
+    <PrimaryButton label="Ôn lại kiến thức" onPress={() => router.push("/(tabs)/review")} />
+    <PrimaryButton label="Tạo mục tiêu mới" secondary onPress={() => router.push("/study/new")} />
+  </View> : null;
   const reviewSection = reviews.length ? <View style={desktop ? styles.section : styles.mobileReviews}>
       <SectionHeading title="Bài nên ôn lại" />
       {reviews.map(item => <Pressable key={item.task_id} accessibilityRole="button"
@@ -119,16 +134,20 @@ export default function HomeScreen() {
         <Text style={ui.cardTitle}>{item.title}</Text><Text style={ui.caption}>{item.correct}/{item.answered} câu đúng qua {item.attempts} lượt</Text>
       </Pressable>)}
     </View> : null;
-  const actions = <>
-    <View style={[ui.row, { gap: 8 }]}>
-      <PrimaryButton label="Gia sư AI" secondary onPress={() => router.push("/(tabs)/chat")} />
-      {showLibrary && !quizSource ? <PrimaryButton label="Chọn PDF để tạo đề" secondary onPress={() => setSelectingPdf(true)} /> : null}
+  const actions = <View style={styles.toolsSection}>
+    <SectionHeading title="Tính năng nổi bật" />
+    <View style={styles.shortcuts}>
+      <Shortcut label="Gia sư AI" icon="chat" blue onPress={() => router.push("/(tabs)/chat")} />
+      <Shortcut label="Bài kiểm tra" actionLabel={quizSource ? "Tạo đề từ PDF" : "Chọn PDF để tạo đề"} icon="file"
+        onPress={() => quizSource ? openQuiz(quizSource) : setSelectingPdf(true)} />
     </View>
-    {showLibrary && quizSource ? <View style={[styles.sourceAction, desktop && styles.desktopSource]}>
-      <Text style={[ui.caption, styles.sourceTitle]}>Nguồn tạo đề · <Text style={ui.eyebrow}>{quizSource.title}</Text></Text>
-      <PrimaryButton label="Tạo đề từ PDF" secondary onPress={() => openQuiz(quizSource)} />
-    </View> : null}
-  </>;
+    <View style={styles.shortcuts}>
+      <Shortcut label="Thẻ ghi nhớ" icon="cards" onPress={() => router.push("/(tabs)/flashcards")} />
+      <Shortcut label="Tiến độ học tập" icon="stats" blue onPress={() => router.push("/learning/statistics")} />
+      <Shortcut label="Tài liệu của tôi" icon="book" blue onPress={() => router.navigate("/(tabs)/documents")} />
+    </View>
+    {showLibrary && quizSource ? <Text style={ui.caption}>Nguồn tạo đề · <Text style={ui.eyebrow}>{quizSource.title}</Text></Text> : null}
+  </View>;
   const subjectsSection = showLibrary && (subjects.data?.length || subjects.loading || subjects.error) ? <View style={styles.section}>
       <RemoteState loading={subjects.loading && !subjects.data} error={subjects.error} onRetry={() => void subjects.reload()} />
       {subjects.data?.length ? <>
@@ -175,19 +194,27 @@ export default function HomeScreen() {
       </Pressable>)}
     </View> : null;
   return <StudyScreen>
-    <Text accessibilityRole="header" accessibilityLabel={greeting} numberOfLines={2}
-      style={[ui.title, compact && styles.compactTitle]}>{greeting}</Text>
+    <View style={styles.hero}>
+      <View style={styles.heroOrb} pointerEvents="none" />
+      <View style={styles.heroCopy}>
+        <Text accessibilityRole="header" accessibilityLabel={greeting} numberOfLines={3}
+          style={[ui.title, compact && styles.compactTitle]}>{greeting}</Text>
+        <Text style={ui.muted}>Cùng StudyAI chinh phục mọi kỳ thi nhé!</Text>
+      </View>
+      <StudyMascot size={desktop ? 144 : compact ? 92 : 106} />
+    </View>
     <RemoteState loading={overview.loading && !overview.data} error={overview.error} onRetry={() => void overview.reload()} />
-    {!desktop ? welcomeCard : null}
-    {hasDocuments ? <RemoteState loading={study.loading && !study.data} error={study.error} onRetry={() => void study.reload()} /> : null}
+    <RemoteState loading={study.loading && !study.data && hasDocuments} error={study.error} onRetry={() => void study.reload()} />
     {desktop ? <>
-      {planCard}
       <View style={styles.desktopColumns}>
         <View style={styles.mainColumn}>
+          {planCard}
+          {completedActions}
           {welcomeCard}
           {createCard}
-          {documentsSection}
+          {todayCard}
           {reviewSection}
+          {documentsSection}
         </View>
         <View style={styles.sideColumn}>
           {actions}
@@ -196,33 +223,65 @@ export default function HomeScreen() {
         </View>
       </View>
     </> : <>
+      {welcomeCard}
       {createCard}
       {planCard}
-      {reviewSection}
+      {todayCard}
+      {completedActions}
       {actions}
+      {reviewSection}
       {subjectsSection}
       {documentsSection}
       {conversations}
     </>}
-    {selectingPdf ? <QuizSourcePicker subjectNames={subjectNames} onChoose={openQuiz} onClose={() => setSelectingPdf(false)} /> : null}
+    {selectingPdf ? <QuizSourcePicker onChoose={openQuiz} onClose={() => setSelectingPdf(false)} /> : null}
   </StudyScreen>;
+}
+
+function BannerButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return <Pressable accessibilityRole="button" onPress={onPress}
+    style={({ pressed }) => [styles.bannerButton, pressed && styles.pressed]}>
+    <Text style={ui.eyebrow}>{label}</Text>
+  </Pressable>;
+}
+
+function Shortcut({ label, actionLabel, icon, blue, onPress }: { label: string; actionLabel?: string; icon: IconName; blue?: boolean; onPress: () => void }) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={actionLabel ?? label} onPress={onPress}
+    style={({ pressed }) => [ui.card, styles.shortcut, pressed && styles.pressed]}>
+    <View style={[styles.shortcutIcon, blue && { backgroundColor: colors.blueSoft }]}>
+      <AppIcon name={icon} color={blue ? colors.blue : colors.primary} />
+    </View>
+    <Text style={styles.shortcutText}>{label}</Text>
+  </Pressable>;
 }
 
 const styles = StyleSheet.create({
   compactTitle: { fontSize: 24, lineHeight: 30 },
-  welcomeCard: { backgroundColor: colors.primarySoft, padding: 20 },
-  desktopCreate: { alignItems: "flex-start" },
-  desktopCreateHeading: { flexDirection: "row", alignItems: "center", gap: 12 },
+  hero: { backgroundColor: colors.primarySoft, borderRadius: 20, padding: 14, minHeight: 116, flexDirection: "row",
+    alignItems: "center", justifyContent: "space-between", overflow: "hidden", gap: 6 },
+  heroCopy: { flex: 1, minWidth: 0, gap: 4 },
+  heroOrb: { position: "absolute", width: 190, height: 190, borderRadius: 95, right: -43, bottom: -87, backgroundColor: "#C7EFE5" },
+  onboarding: { backgroundColor: colors.primary, padding: 14, borderWidth: 0, gap: 7, overflow: "hidden" },
+  bannerOrb: { position: "absolute", width: 208, height: 208, borderRadius: 104, right: -75, top: -63, backgroundColor: "#118672" },
+  bannerTitle: { color: colors.surface, fontSize: 20, lineHeight: 25, fontWeight: "700" },
+  bannerCaption: { color: "#E1F9F2", fontSize: 13, lineHeight: 19 },
+  bannerProgress: { gap: 3 },
+  bannerButton: { alignSelf: "flex-start", borderRadius: 24, backgroundColor: colors.surface, minHeight: 44, justifyContent: "center", paddingHorizontal: 16 },
+  planHeading: { flexDirection: "row", gap: 12, alignItems: "center" },
+  calendarTile: { height: 51, width: 51, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent },
   desktopColumns: { flexDirection: "row", alignItems: "flex-start", gap: 24 },
   mainColumn: { flex: 3, minWidth: 0, gap: 20 },
   sideColumn: { flex: 2, minWidth: 0, gap: 16 },
   section: { gap: 16 },
   mobileReviews: { gap: 16 },
   recentRows: { gap: 10 },
-  todayCard: { backgroundColor: colors.primarySoft, padding: 16 },
-  sourceAction: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 14, padding: 12, gap: 8 },
-  desktopSource: { alignItems: "flex-start" },
-  sourceTitle: { paddingHorizontal: 2 },
+  todayCard: { backgroundColor: colors.mintTint, padding: 12 },
+  lessonLine: { flexDirection: "row", gap: 10, alignItems: "center" },
+  shortcuts: { flexDirection: "row", gap: 8 },
+  toolsSection: { gap: 8 },
+  shortcut: { flex: 1, minWidth: 0, alignItems: "center", paddingVertical: 8, paddingHorizontal: 4, gap: 4, borderRadius: 15 },
+  shortcutIcon: { backgroundColor: colors.primarySoft, width: 34, height: 34, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  shortcutText: { textAlign: "center", color: colors.text, fontSize: 12, lineHeight: 16, fontWeight: "600" },
   listCard: { flexDirection: "row", alignItems: "center", padding: 12, gap: 10, minHeight: 64 },
   listText: { flex: 1, minWidth: 0, gap: 3 },
   pressed: { backgroundColor: colors.primarySoft },

@@ -9,7 +9,7 @@ from app.api.dependencies import get_current_user,get_db
 from app.core.config import settings
 from app.models.study import User,Quiz,QuizResult
 from app.models.study_plans import StudyTask
-from app.schemas.document_learning import QuizCreate,QuizExam,QuizGenerate,QuizResultResponse,QuizResultSummary,QuizSubmit,QuizSuggestions,QuizSummary,QuizStatisticsResponse
+from app.schemas.document_learning import QuizCreate,QuizExam,QuizGenerate,QuizPracticeCheck,QuizPracticeFeedback,QuizResultResponse,QuizResultSummary,QuizSubmit,QuizSuggestions,QuizSummary,QuizStatisticsResponse
 from app.services import quiz_learning as service
 from app.services.library import owned_document
 
@@ -58,6 +58,11 @@ def get(identifier:UUID,user:Owner,db:Database):
 def author(identifier:UUID,user:Owner,db:Database):
     quiz=service.owned_quiz(db,user.id,identifier)
     return {"document_id":quiz.document_id,"title":quiz.title,"questions":service.question_rows(db,quiz)}
+
+
+@router.post("/quizzes/{identifier}/practice/check",response_model=QuizPracticeFeedback)
+def practice_check(identifier:UUID,payload:QuizPracticeCheck,user:Owner,db:Database):
+    return service.check_practice(db,user.id,identifier,payload)
 
 
 @router.post("/documents/{document_id}/quiz-suggestions",response_model=QuizSuggestions)
