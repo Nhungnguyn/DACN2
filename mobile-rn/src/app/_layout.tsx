@@ -3,14 +3,17 @@ import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import {
   ActivityIndicator,
+  Platform,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from "react-native";
 
 import { AuthProvider, useAuth } from "../auth/AuthContext";
 import { PrimaryButton } from "../components/PrimaryButton";
-import { colors } from "../theme";
+import { colors, layout } from "../theme";
+import { DesktopSidebar } from "../components/DesktopSidebar";
 
 export default function RootLayout() {
   return (
@@ -23,6 +26,8 @@ export default function RootLayout() {
 
 function AuthNavigator() {
   const { user, isLoading, restoreError, retryRestore } = useAuth();
+  const { width } = useWindowDimensions();
+  const showSidebar = user !== null && Platform.OS === "web" && width >= layout.desktopBreakpoint;
 
   if (isLoading) {
     return (
@@ -45,7 +50,9 @@ function AuthNavigator() {
     );
   }
 
-  return (
+  return <View style={styles.application}>
+    {showSidebar ? <DesktopSidebar /> : null}
+    <View style={styles.navigator}>
     <Stack
       screenOptions={{
         headerShown: false,
@@ -80,10 +87,13 @@ function AuthNavigator() {
         <Stack.Screen name="register" />
       </Stack.Protected>
     </Stack>
-  );
+    </View>
+  </View>;
 }
 
 const styles = StyleSheet.create({
+  application: { flex: 1, minWidth: 0, flexDirection: "row", backgroundColor: colors.background },
+  navigator: { flex: 1, minWidth: 0 },
   centered: {
     flex: 1,
     alignItems: "center",

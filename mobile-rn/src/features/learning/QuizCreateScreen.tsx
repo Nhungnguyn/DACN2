@@ -12,17 +12,23 @@ import { pageRange } from "./learningState";
 import { friendlyError } from "../library/presentation";
 
 export default function QuizCreateScreen(){
-  const {documentId,previousId,taskId,topic,pageStart,pageEnd}=useLocalSearchParams<{documentId:string;previousId?:string;taskId?:string;topic?:string;pageStart?:string;pageEnd?:string}>();
+  const {documentId,previousId,taskId,chapterTaskId,resultId,topic,pageStart,pageEnd}=useLocalSearchParams<{
+    documentId:string;previousId?:string;taskId?:string;chapterTaskId?:string;resultId?:string;topic?:string;pageStart?:string;pageEnd?:string;
+  }>();
   const {runAuthenticated}=useAuth();
   const previous=useRemote(useCallback(()=>previousId?runAuthenticated(token=>learningApi.author(token,previousId)):Promise.resolve(null),[previousId,runAuthenticated]));
   if(previousId&&!previous.data)return <StudyScreen><BackLink/><RemoteState loading={previous.loading} error={previous.error} onRetry={()=>void previous.reload()}/></StudyScreen>;
-  return <Creator key={`${previousId??documentId}:${taskId??""}:${pageStart??""}`} documentId={documentId} previousId={previousId} taskId={taskId} topic={topic} pageStart={pageStart} pageEnd={pageEnd} initial={previous.data??undefined}/>;
+  return <Creator key={`${previousId??documentId}:${taskId??chapterTaskId??resultId??""}:${pageStart??""}`}
+    documentId={documentId} previousId={previousId} taskId={taskId} chapterTaskId={chapterTaskId} resultId={resultId}
+    topic={topic} pageStart={pageStart} pageEnd={pageEnd} initial={previous.data??undefined}/>;
 }
 
-function Creator({documentId,previousId,taskId,topic,pageStart,pageEnd,initial}:{documentId:string;previousId?:string;taskId?:string;topic?:string;pageStart?:string;pageEnd?:string;initial?:QuizInput}){
+function Creator({documentId,previousId,taskId,chapterTaskId,resultId,topic,pageStart,pageEnd,initial}:{
+  documentId:string;previousId?:string;taskId?:string;chapterTaskId?:string;resultId?:string;topic?:string;pageStart?:string;pageEnd?:string;initial?:QuizInput;
+}){
   const {runAuthenticated}=useAuth();
   const status=useRemote(useCallback(()=>runAuthenticated(token=>chatApi.status(token)),[runAuthenticated]));
-  const [title,setTitle]=useState(initial?`${initial.title} (bản mới)`:topic?`Kiểm tra · ${topic}`:"");
+  const [title,setTitle]=useState(initial?`${initial.title} (bản mới)`:resultId?"Ôn kiến thức từ câu sai":topic?`Kiểm tra · ${topic}`:"");
   const [questions,setQuestions]=useState<QuestionInput[]>(initial?.questions??[]);
   const [start,setStart]=useState(pageStart??"");const [end,setEnd]=useState(pageEnd??"");const [count,setCount]=useState("5");
   const [editing,setEditing]=useState<number|null>(null);
@@ -35,7 +41,8 @@ function Creator({documentId,previousId,taskId,topic,pageStart,pageEnd,initial}:
     if(questions.length+Number(count)>30){setError("Bộ đề tối đa 30 câu. Giảm câu hiện có trước khi gọi AI.");return;}
     flight.current=true;setBusy(true);setError(null);
     try{
-      const scope=taskId?{task_id:taskId}:pageRange(start,end);
+      const scope=taskId?{task_id:taskId}:chapterTaskId?{chapter_task_id:chapterTaskId}:resultId?
+        {review_result_id:resultId}:pageRange(start,end);
       const result=await runAuthenticated(token=>learningApi.generateQuiz(token,documentId,{...scope,count:Number(count)}));
       if(questions.length+result.questions.length>30)throw new Error("Bộ đề tối đa 30 câu. Giảm câu hiện có trước khi thêm đề xuất.");
       setQuestions(current=>[...current,...result.questions]);setNotice(result.message);
@@ -60,7 +67,9 @@ function Creator({documentId,previousId,taskId,topic,pageStart,pageEnd,initial}:
     <Field label="Tên bộ đề" value={title} onChange={setTitle} maxLength={255} editable={!busy}/>
     <View style={ui.card}><Heading title="AI đề xuất từ PDF"/>
       <Text style={ui.muted}>Mỗi câu có bốn lựa chọn. Với PDF dài, AI dùng các đoạn nguồn trải đều trong phạm vi đã chọn; không bảo đảm bao quát mọi trang. Bạn cần rà soát trước khi lưu.</Text>
-      {taskId?<Text style={ui.muted}>Chỉ lấy câu hỏi từ nguồn đã kiểm chứng của bài học.</Text>:<>
+      {taskId||chapterTaskId||resultId?<Text style={ui.muted}>{resultId
+        ?"Dùng các trang nguồn có câu bạn đã trả lời sai.":chapterTaskId
+          ?"Dùng các nguồn đã xác minh trong chương.":"Chỉ lấy câu hỏi từ nguồn đã kiểm chứng của bài học."}</Text>:<>
         <Field label="Trang đầu (tùy chọn)" value={start} onChange={setStart} maxLength={5} editable={!busy}/>
         <Field label="Trang cuối (tùy chọn)" value={end} onChange={setEnd} maxLength={5} editable={!busy}/>
       </>}

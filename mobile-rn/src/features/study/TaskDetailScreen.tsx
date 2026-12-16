@@ -1,11 +1,12 @@
 import { useCallback,useRef,useState } from "react";
-import { Pressable,Text,View } from "react-native";
+import { Pressable,StyleSheet,Text,View,useWindowDimensions } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useAuth } from "../../auth/AuthContext";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { curriculumApi,studyApi,type ProgressInput,type StudyTask,type TaskStatus } from "../../services/studyPlans";
-import { BackLink,Field } from "../flashcards/components";
-import { Badge,Heading,RemoteState,StudyScreen,ui } from "../library/components/LibraryUI";
+import { Field } from "../flashcards/components";
+import { Badge,RemoteState,ScreenTopBar,StudyScreen,ui } from "../library/components/LibraryUI";
+import { LessonIllustration } from "../../components/StudyIllustrations";
 import { useRemote } from "../library/hooks/useRemote";
 import { accessPdf } from "../../services/pdfAccess";
 import { libraryApi } from "../../services/library";
@@ -20,6 +21,7 @@ export default function TaskDetailScreen(){
   return <StudyGate><Detail key={`${id}:${section??""}`}/></StudyGate>;
 }
 function Detail(){
+  const {width}=useWindowDimensions();
   const {id,section}=useLocalSearchParams<{id:string;section?:string}>();
   const {runAuthenticated}=useAuth();
   const remote=useRemote(useCallback(()=>runAuthenticated(token=>studyApi.task(token,id)),[id,runAuthenticated]));
@@ -34,6 +36,13 @@ function Detail(){
   const [tab,setTab]=useState<(typeof lessonTabs)[number]>(section==="quiz"?"Quiz nhanh":"Nội dung");
   const task=pending?.task??remote.data;
   const hasLesson=!!task?.has_lesson;
+  const planId=task?.plan_id;
+  const outline=useRemote(useCallback(()=>planId?runAuthenticated(token=>studyApi.outline(token,planId)):Promise.resolve(null),[planId,runAuthenticated]));
+  const ordered=outline.error?[]:outline.data?.lessons??[];
+  const lessonIndex=ordered.findIndex(item=>item.id===id);
+  const chapter=ordered[lessonIndex]?.chapter;
+  const previousLesson=lessonIndex>0?ordered[lessonIndex-1]:undefined;
+  const nextLesson=lessonIndex>=0?ordered[lessonIndex+1]:undefined;
   const lesson=useRemote(useCallback(()=>hasLesson?runAuthenticated(token=>curriculumApi.lesson(token,id)):Promise.resolve(null),[hasLesson,id,runAuthenticated]));
   const sourceIds=JSON.stringify([...new Set((lesson.data?.sources??[]).map(source=>source.document_id))]);
   const sourceTitles=useRemote(useCallback(async()=>{
@@ -79,10 +88,18 @@ function Detail(){
     catch(reason){setError(reason instanceof Error?reason.message:"Chưa xác nhận được cập nhật; có thể gửi lại cùng yêu cầu.");}
     finally{inFlight.current=false;setBusy(false);}
   }
-  return <StudyScreen reading><BackLink/><RemoteState loading={remote.loading&&!pending} error={pending?null:remote.error} onRetry={()=>void remote.reload()}/>
+  return <StudyScreen reading branded={false}><ScreenTopBar title="Bài học"/><RemoteState loading={remote.loading&&!pending&&!task} error={pending?null:remote.error} onRetry={()=>void remote.reload()}/>
     {task?<>
-      <View style={[ui.card,{backgroundColor:colors.primarySoft}]}>
-        <Heading title={task.title} subtitle={`${task.subject_name} · ${activityLabels[task.activity]} · ${task.duration_minutes} phút dự kiến`}/>
+      <View style={styles.lessonHero}>
+        <View style={styles.heroDecoration} pointerEvents="none"/>
+        <View style={styles.headline}>
+          <View style={styles.heroCopy}>
+            <Text style={styles.subject}>{chapter??task.subject_name}</Text>
+            <Text accessibilityRole="header" style={styles.lessonTitle}>{task.title}</Text>
+            <Text style={ui.caption}>{activityLabels[task.activity]} · {task.duration_minutes} phút dự kiến</Text>
+          </View>
+          <LessonIllustration size={width<360?92:width<650?116:162}/>
+        </View>
         <View style={ui.row}>
           <Badge label={statusLabels[task.status]} tone={task.is_overdue?"pending":"neutral"}/>
           <Text style={ui.caption}>{task.scheduled_for?formatStudyDate(task.scheduled_for):"Chưa xếp lịch"}{task.is_overdue?" · Quá hạn":""}</Text>
@@ -91,10 +108,10 @@ function Detail(){
           <Text style={ui.cardTitle}>Mục tiêu bài học</Text><Text style={ui.muted}>{lesson.data.objective}</Text>
         </View>:null}
       </View>
-      <View style={[ui.row,{flexWrap:"nowrap",gap:4,backgroundColor:colors.surface,padding:4,borderRadius:14}]}>
+      <View style={styles.tabs}>
         {lessonTabs.map(label=><Pressable key={label} accessibilityRole="tab" accessibilityState={{selected:tab===label}}
-          onPress={()=>setTab(label)} style={{flex:1,minHeight:48,paddingHorizontal:4,alignItems:"center",justifyContent:"center",borderRadius:10,backgroundColor:tab===label?colors.primarySoft:colors.surface}}>
-          <Text style={[tab===label?ui.eyebrow:ui.caption,{textAlign:"center"}]}>{label}</Text>
+          onPress={()=>setTab(label)} style={[styles.tab,tab===label&&styles.tabActive]}>
+          <Text style={[tab===label?ui.eyebrow:ui.caption,styles.tabText]}>{label}</Text>
         </Pressable>)}
       </View>
       {tab==="Nội dung"&&(!hasLesson||(!lesson.loading&&!lesson.data))?<View style={ui.card}>
@@ -108,13 +125,21 @@ function Detail(){
       </View>:null}
       {tab==="Nội dung"&&hasLesson?<RemoteState loading={lesson.loading} error={lesson.error} onRetry={()=>void lesson.reload()}/>:null}
       {tab==="Nội dung"&&hasLesson&&!lesson.error&&lesson.data?<>
+        {!!lesson.data.prerequisites?.length?<View style={ui.card}>
+          <Text style={ui.sectionTitle}>Bài học tiên quyết</Text>
+          {lesson.data.prerequisites.map(item=><PrimaryButton key={item.task_id} secondary
+            label={`${item.title} · ${item.completed?"Đã hoàn thành":"Cần học trước"}`}
+            onPress={()=>router.push({pathname:"/study/tasks/[id]",params:{id:item.task_id}})}/>)}
+        </View>:null}
         <View style={ui.card}>
           <Text style={ui.sectionTitle}>Giải thích</Text><Text selectable style={ui.muted}>{lesson.data.explanation}</Text>
           <Text style={ui.cardTitle}>Khái niệm quan trọng</Text>
           {lesson.data.concepts.map((concept,index)=><Text selectable key={index} style={ui.muted}>• {concept}</Text>)}
-          {lesson.data.example?<><Text style={ui.cardTitle}>Ví dụ minh họa</Text><Text selectable style={ui.muted}>{lesson.data.example}</Text></>:null}
         </View>
-        <View style={ui.card}><Text style={ui.sectionTitle}>Cần ghi nhớ</Text><Text selectable style={ui.muted}>{lesson.data.takeaway}</Text></View>
+        {lesson.data.example?<View style={[ui.card,styles.example]}>
+          <Text style={ui.cardTitle}>Ví dụ minh họa</Text><Text selectable style={ui.muted}>{lesson.data.example}</Text>
+        </View>:null}
+        <View style={[ui.card,styles.takeaway]}><Text style={ui.sectionTitle}>Cần ghi nhớ</Text><Text selectable style={ui.muted}>{lesson.data.takeaway}</Text></View>
         <View style={ui.card}>
           <Text style={ui.sectionTitle}>Trang PDF nguồn</Text>
           {[...new Set(lesson.data.sources.map(source=>source.document_id))].map(documentId=><View key={documentId} style={{gap:8}}>
@@ -141,10 +166,21 @@ function Detail(){
       </View>:null}
       {tab==="Quiz nhanh"?<View style={ui.card}>
         <Text style={ui.sectionTitle}>Kiểm tra kiến thức</Text>
-        {task.quiz_id?<><PrimaryButton label="Mở bài kiểm tra đã lưu" onPress={()=>router.push({pathname:"/learning/quiz/[id]",params:{id:task.quiz_id!}})}/>
+        {task.quiz_id?<><PrimaryButton label="Luyện từng câu" onPress={()=>router.push({pathname:"/learning/quiz/[id]",params:{id:task.quiz_id!,mode:"practice"}})}/>
+          <PrimaryButton label="Mở bài kiểm tra đã lưu" secondary onPress={()=>router.push({pathname:"/learning/quiz/[id]",params:{id:task.quiz_id!}})}/>
           <PrimaryButton label="Lịch sử bài kiểm tra" secondary onPress={()=>router.push({pathname:"/learning/results/[id]",params:{id:task.quiz_id!}})}/></>
-          : task.document_id&&lesson.data&&!lesson.error?<PrimaryButton label="Tạo câu hỏi theo bài học" onPress={openQuiz}/>
-          : <Text style={ui.muted}>Chưa có bộ đề hoặc nội dung đã xác minh cho bài này.</Text>}
+          : hasLesson?<>
+            <RemoteState loading={lesson.loading} error={lesson.error} onRetry={()=>void lesson.reload()}/>
+            {task.document_id&&lesson.data&&!lesson.error?<PrimaryButton label="Tạo câu hỏi theo bài học" onPress={openQuiz}/>:null}
+          </>:task.document_id?<>
+            <Text style={ui.muted}>Bài chưa có bộ đề riêng. Bạn có thể dùng toàn bộ PDF nguồn để tạo đề độc lập.</Text>
+            <PrimaryButton label="Tạo đề từ PDF nguồn" onPress={()=>router.push({
+              pathname:"/learning/create-quiz",params:{documentId:task.document_id!},
+            })}/>
+          </>:<Text style={ui.muted}>Bài học chưa có bộ đề.</Text>}
+        {chapter&&task.document_id?<PrimaryButton label="Tạo Quiz theo chương" secondary onPress={()=>router.push({
+          pathname:"/learning/create-quiz",params:{documentId:task.document_id!,chapterTaskId:id,topic:chapter},
+        })}/>:null}
       </View>:null}
       {tab==="Nội dung"&&(!task.is_active?<Text style={ui.muted}>Bài học đã lưu trữ trong lịch sử.</Text>:<>
         <View style={ui.card}>
@@ -152,13 +188,34 @@ function Detail(){
         <Field label="Tổng số phút đã học (tùy chọn)" value={minutes} onChange={setMinutes} maxLength={4} editable={!busy&&!pending} inputMode="numeric"/>
         {task.actual_minutes!==null?<Text style={ui.caption}>{task.actual_minutes} phút đã tự ghi nhận</Text>:null}
         <PrimaryButton label="Hoàn thành bài học" disabled={busy||!!pending||(task.status==="completed"&&!minutes)} onPress={()=>void change("completed")}/>
-        <View style={ui.row}>{(["in_progress","not_started","missed"] as const).map(status=><PrimaryButton key={status} label={statusLabels[status]} secondary disabled={busy||!!pending} onPress={()=>void change(status)}/>)}</View>
+        <View style={ui.row}>{(["in_progress","not_started","missed"] as const).map(status=><PrimaryButton key={status}
+          label={status==="in_progress"?"Bắt đầu học":statusLabels[status]} secondary
+          disabled={busy||!!pending||task.status===status||(task.status==="completed"&&status!=="not_started")} onPress={()=>void change(status)}/>)}</View>
         </View>
       </>)}
       {error?<Text accessibilityRole="alert" style={ui.error}>{error}</Text>:null}
       {notice?<Text accessibilityLiveRegion="polite" style={ui.link}>{notice}</Text>:null}
       {busy?<Text style={ui.muted}>Đang lưu…</Text>:null}
       {pending&&!busy?<><PrimaryButton label="Gửi lại cùng cập nhật" onPress={()=>void change(pending.input.status)}/><PrimaryButton label="Tải lại trạng thái máy chủ" secondary onPress={()=>{setPending(null);setError(null);void remote.reload();}}/></>:null}
+      {(previousLesson||nextLesson)?<View style={ui.row}>
+        {previousLesson?<PrimaryButton label="← Bài trước" secondary onPress={()=>router.replace({pathname:"/study/tasks/[id]",params:{id:previousLesson.id}})}/>:null}
+        {nextLesson?<PrimaryButton label="Bài tiếp theo →" secondary onPress={()=>router.replace({pathname:"/study/tasks/[id]",params:{id:nextLesson.id}})}/>:null}
+      </View>:null}
     </>:null}
   </StudyScreen>;
 }
+
+const styles=StyleSheet.create({
+  lessonHero:{padding:16,gap:12,borderRadius:20,overflow:"hidden",backgroundColor:"#DAE9FE"},
+  headline:{flexDirection:"row",alignItems:"center",gap:4},
+  heroCopy:{flex:1,minWidth:0,gap:5},
+  heroDecoration:{position:"absolute",width:220,height:220,borderRadius:110,top:-105,right:-83,backgroundColor:"#C9DDF9"},
+  subject:{color:colors.blue,fontSize:13,lineHeight:19,fontWeight:"700"},
+  lessonTitle:{color:colors.text,fontSize:23,lineHeight:29,fontWeight:"800",letterSpacing:-0.5},
+  tabs:{flexDirection:"row",backgroundColor:colors.surface,borderRadius:12,overflow:"hidden",borderBottomWidth:1,borderColor:colors.border},
+  tab:{flex:1,minHeight:46,paddingHorizontal:4,alignItems:"center",justifyContent:"center",borderBottomWidth:3,borderBottomColor:"transparent"},
+  tabActive:{borderBottomColor:colors.primary,backgroundColor:"#F5FCF9"},
+  tabText:{textAlign:"center"},
+  example:{backgroundColor:colors.roseSoft,borderColor:"#F4DFE8",boxShadow:"none"},
+  takeaway:{backgroundColor:colors.primarySoft,borderColor:"#D1EFE4",boxShadow:"none"},
+});

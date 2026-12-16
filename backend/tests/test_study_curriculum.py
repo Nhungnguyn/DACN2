@@ -175,6 +175,8 @@ def test_curriculum_scope_preview_publish_lesson_persistence_and_owner(tmp_path,
         adaptation_path = f"/study/plans/{draft['id']}/adaptation"
         initial = client.get(adaptation_path).json()
         assert initial["reviews"][0]["level"] == "insufficient" and initial["changes"] == []
+        assessment_path = f"/study/assessments?plan_id={draft['id']}"
+        assert client.get(assessment_path).json()[0]["level"] == "insufficient"
         quiz_id = quiz.json()["id"]
         for _ in range(2):
             exam = client.get(f"/quizzes/{quiz_id}").json()
@@ -184,6 +186,9 @@ def test_curriculum_scope_preview_publish_lesson_persistence_and_owner(tmp_path,
             }).status_code == 200
         proposal = client.get(adaptation_path).json()
         assert proposal["reviews"][0]["level"] == "review"
+        assessments = client.get(assessment_path).json()
+        assert len(assessments) == 1
+        assert {key: assessments[0][key] for key in proposal["reviews"][0]} == proposal["reviews"][0]
         assert proposal["changes"][0]["new_minutes"] > proposal["changes"][0]["old_minutes"]
         assert client.post(adaptation_path,json={"fingerprint":initial["fingerprint"]}).status_code == 409
         assert client.post(adaptation_path,json={"fingerprint":proposal["fingerprint"]}).status_code == 200
@@ -211,6 +216,8 @@ def test_curriculum_scope_preview_publish_lesson_persistence_and_owner(tmp_path,
         assert client.patch(lesson_path, json={"explanation": "Nội dung trái chủ sở hữu."}).status_code == 404
         assert client.post(deck_path).status_code == 404
         assert client.get(adaptation_path).status_code == 404
+        assert client.get(assessment_path).status_code == 404
+        assert client.get("/study/assessments").json() == []
     with local_test_app(tmp_path) as app, TestClient(app) as client:
         client.headers["Authorization"] = f"Bearer {owner}"
         assert client.get(lesson_path).json()["check_answer"] == "Đối chiếu giải thích với đoạn nguồn đã dẫn."

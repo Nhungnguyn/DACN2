@@ -1,7 +1,7 @@
 import { StyleSheet, View, type ColorValue } from "react-native";
 import { colors } from "../theme";
 
-export type IconName = "home" | "book" | "file" | "chat" | "cards" | "plus" | "clock" | "profile" | "route";
+export type IconName = "home" | "book" | "file" | "chat" | "cards" | "plus" | "clock" | "profile" | "route" | "calendar" | "stats" | "target" | "cap";
 
 // Small native shapes: no icon font, network font or native dependency required.
 export function AppIcon({ name, color = colors.primary, size = 24 }: { name: IconName; color?: ColorValue; size?: number }) {
@@ -16,11 +16,23 @@ export function AppIcon({ name, color = colors.primary, size = 24 }: { name: Ico
     {name === "clock" ? <View style={[styles.clock, line]}><View style={{ width: 1.5, height: 6, backgroundColor: color, position: "absolute", top: 3, left: 8 }} /><View style={{ width: 5, height: 1.5, backgroundColor: color, position: "absolute", top: 9, left: 8 }} /></View> : null}
     {name === "profile" ? <><View style={[styles.head, line]} /><View style={[styles.shoulders, line]} /></> : null}
     {name === "route" ? <><View style={[styles.path, line]} /><View style={[styles.stop, { backgroundColor: color, left: 1, bottom: 3 }]} /><View style={[styles.stop, { backgroundColor: color, right: 1, top: 3 }]} /></> : null}
+    {name === "calendar" ? <View style={[styles.calendar, line]}>
+      <View style={{ height: 4, backgroundColor: color }} />
+      <View style={{ flexDirection: "row", gap: 3, justifyContent: "center", marginTop: 4 }}>
+        {[0, 1, 2].map(dot => <View key={dot} style={{ width: 3, height: 3, borderRadius: 1, backgroundColor: color }} />)}
+      </View>
+    </View> : null}
+    {name === "stats" ? <View style={styles.bars}>
+      {[8, 13, 19].map(height => <View key={height} style={{ width: 4, height, borderRadius: 2, backgroundColor: color }} />)}
+    </View> : null}
+    {name === "target" ? <><View style={[styles.clock, line, { alignItems: "center", justifyContent: "center" }]}><View style={[styles.targetCenter, line]} /></View>
+      <View style={{ width: 11, height: 2, backgroundColor: color, position: "absolute", top: 6, right: 1, transform: [{ rotate: "-45deg" }] }} /></> : null}
+    {name === "cap" ? <><View style={[styles.capBase, { backgroundColor: color }]} /><View style={[styles.capTop, { backgroundColor: color }]} /><View style={styles.tassel} /></> : null}
   </View>;
 }
 
 export function Brand() {
-  return <View style={styles.brand}><View style={styles.mark}><AppIcon name="book" color="white" /></View></View>;
+  return <View style={styles.brand}><View style={styles.mark}><AppIcon name="cap" color="white" /></View></View>;
 }
 
 const styles = StyleSheet.create({
@@ -40,4 +52,10 @@ const styles = StyleSheet.create({
   stop: { width: 6, height: 6, borderRadius: 3, position: "absolute" },
   brand: { flexDirection: "row", alignItems: "center" },
   mark: { width: 36, height: 36, borderRadius: 11, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
+  calendar: { width: 21, height: 20, borderRadius: 5, overflow: "hidden" },
+  bars: { flexDirection: "row", alignItems: "flex-end", gap: 3 },
+  targetCenter: { width: 10, height: 10, borderRadius: 5 },
+  capBase: { width: 13, height: 7, top: 12, position: "absolute", borderBottomLeftRadius: 5, borderBottomRightRadius: 5 },
+  capTop: { width: 16, height: 16, borderRadius: 2, transform: [{ scaleY: 0.63 }, { rotate: "45deg" }], position: "absolute", top: 3 },
+  tassel: { width: 3, height: 7, borderRadius: 2, position: "absolute", right: 2, top: 11, backgroundColor: "#FFCD71" },
 });

@@ -47,7 +47,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     flexDirection: "row",
     gap: 8,
-    borderRadius: 12,
+    borderRadius: 15,
     paddingVertical: 12,
     backgroundColor: colors.primary,
     alignItems: "center",

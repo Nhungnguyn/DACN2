@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import ts from "typescript";
 
-let server,api,dates;
+let server,api,dates,selection;
 const received=[];
 before(async()=>{
   server=createServer(async(req,res)=>{
@@ -15,7 +15,7 @@ before(async()=>{
     res.writeHead(200,{"Content-Type":"application/json"}).end('{}');
   });
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
-  const context=vm.createContext({process:{env:{EXPO_PUBLIC_WEB_API_URL:`http://127.0.0.1:${server.address().port}`}},fetch,AbortController,setTimeout,clearTimeout});
+  const context=vm.createContext({process:{env:{EXPO_PUBLIC_WEB_API_URL:`http://127.0.0.1:${server.address().port}`}},fetch,AbortController,URLSearchParams,setTimeout,clearTimeout});
   async function load(relative){
     const text=await readFile(new URL(relative,import.meta.url),"utf8");
     return new vm.SourceTextModule(ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText,{context});
@@ -29,6 +29,9 @@ before(async()=>{
   const dateModule=await load("../src/features/study/dateMath.ts");
   await dateModule.link(()=>{throw new Error("Date math must have no runtime imports");});
   await dateModule.evaluate();dates=dateModule.namespace;
+  const selectionModule=await load("../src/features/study/planSelection.ts");
+  await selectionModule.link(name=>{assert.equal(name,"../../services/studyPlans");return service;});
+  await selectionModule.evaluate();selection=selectionModule.namespace;
 });
 after(async()=>{if(server)await new Promise(resolve=>server.close(resolve));});
 
@@ -58,4 +61,31 @@ test("calendar and unscheduled queries preserve selected range and pagination",a
   await api.tasks("fixture-token","plan-fixture",{unscheduled:true,offset:50});
   const url=new URL(received.at(-1).path,"http://fixture");
   assert.equal(url.searchParams.get("unscheduled"),"true");assert.equal(url.searchParams.get("offset"),"50");
+});
+
+test("the same active plan wins regardless of input order or progress updates",()=>{
+  const plan={id:"old",created_at:"2026-12-10",updated_at:"2026-12-17",
+    exam_date:"2026-12-21",days_remaining:4,total_tasks:2,completed_tasks:0};
+  const recent={...plan,id:"new",created_at:"2026-12-11",updated_at:"2026-12-11"};
+  const later={...recent,id:"later",exam_date:"2026-12-22",days_remaining:5};
+  assert.equal(selection.selectHomePlan([later,plan,recent]).id,"new");
+  assert.equal(selection.selectHomePlan([recent,plan,later]).id,"new");
+  assert.equal(selection.selectHomePlan([{...recent,completed_tasks:2},plan,later]).id,"old");
+});
+
+test("next lesson excludes completed or archived entries and resumes an in-progress lesson",()=>{
+  const pending={id:"pending",status:"not_started",is_active:true};
+  const active={id:"active",status:"in_progress",is_active:true};
+  assert.equal(selection.nextStudyTask([pending,active]),active);
+  assert.equal(selection.nextStudyTask([{...active,is_active:false},pending]),pending);
+  assert.equal(selection.nextStudyTask([{...active,status:"completed"}]),undefined);
+});
+
+test("unfinished task lookup and assessment use authenticated, read-only endpoints",async()=>{
+  await api.tasks("fixture-token","plan-fixture",{unfinished:true,limit:1});
+  assert.equal(received.at(-1).path,"/study/plans/plan-fixture/tasks?limit=1&offset=0&unscheduled=false&unfinished=true");
+  await api.assessments("fixture-token",{planId:"plan-fixture",subjectId:"subject-fixture"});
+  assert.equal(received.at(-1).path,"/study/assessments?subject_id=subject-fixture&plan_id=plan-fixture");
+  assert.equal(received.at(-1).method,"GET");
+  assert.equal(received.at(-1).auth,"Bearer fixture-token");
 });

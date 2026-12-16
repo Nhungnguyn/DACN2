@@ -1,31 +1,46 @@
-import { useCallback } from "react";
-import { Text,View } from "react-native";
+import { useCallback, useState } from "react";
+import { StyleSheet,Text,View } from "react-native";
 import { router,useLocalSearchParams } from "expo-router";
 import { useAuth } from "../../auth/AuthContext";
 import { PrimaryButton } from "../../components/PrimaryButton";
+import { AppIcon } from "../../components/AppIcon";
 import { reviewApi } from "../../services/review";
 import { flashcardApi } from "../../services/flashcards";
-import { studyApi, type Plan } from "../../services/studyPlans";
+import { studyApi } from "../../services/studyPlans";
 import { colors } from "../../theme";
-import { BackLink } from "../flashcards/components";
-import { EmptyState,Heading,Progress,RemoteState,SectionHeading,StudyScreen,ui } from "../library/components/LibraryUI";
+import { EmptyState,Progress,RemoteState,ScreenTopBar,SectionHeading,StudyScreen,ui } from "../library/components/LibraryUI";
 import { useRemote } from "../library/hooks/useRemote";
 import { ratingLabels } from "../flashcards/reviewState";
+import { listStudyPlans } from "../study/planSelection";
+import { Choice } from "../flashcards/components";
+import { calendarRange, deviceTimezone, formatStudyDate, todayInZone } from "../study/dateMath";
 
 export default function StatisticsScreen(){
   const {subjectId}=useLocalSearchParams<{subjectId?:string}>();
+  const [period,setPeriod]=useState<"week"|"month"|"all">("all");
+  return <StudyScreen reading branded={false}>
+    <ScreenTopBar title="Tiến độ học tập"/>
+    {!subjectId?<View style={styles.segments}>
+      {([["week","Tuần này"],["month","Tháng này"],["all","Tất cả"]] as const).map(([key,label])=>
+        <Choice key={key} label={label} active={period===key} onPress={()=>setPeriod(key)}/>)}
+    </View>:null}
+    {period==="all"||subjectId?<AllTimeStats subjectId={subjectId}/>:<PeriodStats key={period} period={period}/>}
+  </StudyScreen>;
+}
+
+function AllTimeStats({subjectId}:{subjectId?:string}){
   const {runAuthenticated}=useAuth();
   const state=useRemote(useCallback(()=>runAuthenticated(token=>reviewApi.statistics(token,subjectId)),[runAuthenticated,subjectId]));
   const plans=useRemote(useCallback(async()=>{
     const status=await runAuthenticated(token=>studyApi.status(token));
     if(!status.enabled)return null;
-    const all:Plan[]=[];
-    for(let offset=0;;offset+=50){
-      const page=await runAuthenticated(token=>studyApi.plans(token,offset));
-      all.push(...page.filter(plan=>!subjectId||plan.subject_id===subjectId));
-      if(page.length<50)return all;
-    }
+    const all=await listStudyPlans(runAuthenticated);
+    return subjectId?all.filter(plan=>plan.subject_id===subjectId):all;
   },[runAuthenticated,subjectId]));
+  const assessLessons=!!plans.data?.some(plan=>plan.generated)&&!plans.error;
+  const assessments=useRemote(useCallback(()=>assessLessons
+    ? runAuthenticated(token=>studyApi.assessments(token,{subjectId})) : Promise.resolve([]),
+  [assessLessons,runAuthenticated,subjectId]));
   const results=useRemote(useCallback(()=>runAuthenticated(token=>reviewApi.results(token)),[runAuthenticated]));
   const weaknesses=useRemote(useCallback(async()=>{
     const status=await runAuthenticated(token=>flashcardApi.status(token));
@@ -39,12 +54,25 @@ export default function StatisticsScreen(){
   const completed=plans.data?.reduce((sum,plan)=>sum+plan.completed_tasks,0)??0;
   const total=plans.data?.reduce((sum,plan)=>sum+plan.total_tasks,0)??0;
   const reviewGroups=weaknesses.data?.groups.filter(group=>group.sufficient_data&&group.needs_review)??[];
-  return <StudyScreen><BackLink/><Heading title="Tiến độ học tập" subtitle="Lộ trình, kết quả bài kiểm tra và lịch sử học của bạn."/>
-    <SectionHeading title="Lộ trình"/>
+  const latestByCard=new Map((cardReviews.data??[]).slice().reverse().map(review=>[review.card_id,review.rating]));
+  const remembered=[...latestByCard.values()].filter(rating=>rating==="good"||rating==="easy").length;
+  const recent=results.data?.slice(0,5)??[];
+  const recentMean=recent.length?recent.reduce((total,item)=>total+item.percentage,0)/recent.length/10:null;
+  return <>
     <RemoteState loading={plans.loading} error={plans.error} onRetry={()=>void plans.reload()}/>
-    {!plans.loading&&!plans.error?<View style={[ui.card,{backgroundColor:colors.primarySoft}]}>
-      {plans.data?.length?<><Text style={ui.sectionTitle}>{completed}/{total} bài đã hoàn thành</Text>
-        <Progress label="Tiến độ tất cả lộ trình" value={total?100*completed/total:0}/>
+    {!plans.loading&&!plans.error?<View style={ui.card}>
+      <SectionHeading title="Lộ trình"/>
+      {plans.data?.length?<><View style={styles.overview}>
+        {total>0?<CompletionRing percent={100*completed/total}/>:null}
+        <View style={styles.overviewText}>
+          <View style={styles.metric}><View style={styles.metricIcon}><AppIcon name="book"/></View>
+            <View style={styles.metricCopy}><Text style={ui.cardTitle}>{completed}/{total} bài</Text><Text style={ui.caption}>Đã hoàn thành</Text></View>
+          </View>
+          {!state.error&&state.data?.accuracy_percentage!=null?<View style={styles.metric}><View style={[styles.metricIcon,{backgroundColor:colors.violetSoft}]}><AppIcon name="stats" color={colors.violet}/></View>
+            <View style={styles.metricCopy}><Text style={ui.cardTitle}>{state.data.accuracy_percentage}% đúng</Text><Text style={ui.caption}>Kết quả Quiz</Text></View>
+          </View>:null}
+        </View>
+      </View>
         {plans.data.map(plan=><View key={plan.id} style={{gap:6}}>
           <Text style={ui.cardTitle}>{plan.title} · {plan.progress_percent}%</Text>
           <Progress label={plan.title} value={plan.progress_percent}/>
@@ -59,7 +87,8 @@ export default function StatisticsScreen(){
     </>}</>:null}
     {!subjectId?<><SectionHeading title="Bài làm gần đây" action="Xem ôn tập" onPress={()=>router.push("/(tabs)/review")}/>
       <RemoteState loading={results.loading} error={results.error} empty={!results.data?.length?"Chưa có bài kiểm tra đã nộp.":undefined} onRetry={()=>void results.reload()}/>
-      {!results.loading&&!results.error?results.data?.slice(0,5).map(result=><View key={result.id} style={ui.card}>
+      {!results.loading&&!results.error&&recentMean!==null?<Text style={ui.muted}>Điểm trung bình {recent.length} lượt gần nhất · {recentMean.toLocaleString("vi-VN",{maximumFractionDigits:1})}/10</Text>:null}
+      {!results.loading&&!results.error?recent.map(result=><View key={result.id} style={ui.card}>
         <Text style={ui.cardTitle}>{result.quiz_title}</Text>
         <Text style={ui.caption}>{new Date(result.completed_at).toLocaleDateString("vi-VN")} · {result.score}/{result.total} câu đúng</Text>
         <PrimaryButton label="Xem bài làm" secondary onPress={()=>router.push({pathname:"/learning/result/[id]",params:{id:result.id}})}/>
@@ -71,11 +100,28 @@ export default function StatisticsScreen(){
           <View style={ui.row}>{(Object.keys(ratingLabels) as (keyof typeof ratingLabels)[]).map(rating=><Text key={rating} style={ui.muted}>
             {ratingLabels[rating]} · {cardReviews.data!.filter(review=>review.rating===rating).length}
           </Text>)}</View>
+          <Text style={ui.caption}>{remembered} thẻ được đánh giá Nhớ hoặc Dễ ở lượt mới nhất trong lịch sử vừa tải.</Text>
           <PrimaryButton label="Xem lịch sử thẻ ghi nhớ" secondary onPress={()=>router.push("/flashcards/history")}/>
         </>:<Text style={ui.muted}>Chưa có lượt đánh giá thẻ ghi nhớ.</Text>}
       </View>:null}
     </>:null}
-    <SectionHeading title="Đánh giá kiến thức từ bài kiểm tra"/>
+    <SectionHeading title="Đánh giá theo chủ đề bài học"/>
+    <RemoteState loading={(plans.loading&&!plans.data)||assessments.loading} error={plans.error??assessments.error}
+      onRetry={()=>void (plans.error?plans.reload():assessments.reload())}/>
+    {!plans.loading&&!plans.error&&!assessments.loading&&!assessments.error?<View style={ui.card}>
+      <Text style={ui.caption}>Mỗi bài cần ít nhất 2 lượt làm và 5 câu đã trả lời. Dưới 70% đúng thì nên ôn lại.</Text>
+      {assessments.data?.some(item=>item.level!=="insufficient")?assessments.data.map(item=><View key={item.task_id} style={styles.topic}>
+        <Text style={ui.cardTitle}>{item.title}</Text>
+        <Text style={ui.caption}>{item.subject_name} · {item.attempts} lượt · {item.correct}/{item.answered} câu đúng</Text>
+        <Text style={item.level==="review"?ui.error:ui.muted}>{item.level==="review"?"Nên ôn lại":item.level==="on_track"?"Đạt ngưỡng ôn tập":"Chưa đủ dữ liệu để đánh giá"}</Text>
+        {item.level!=="insufficient"?<Progress label={`Tỷ lệ trả lời đúng · ${item.title}`}
+          value={100*item.correct/item.answered}/>:null}
+        {item.level==="review"?<PrimaryButton label="Ôn bài này" secondary onPress={()=>router.push({
+          pathname:"/study/tasks/[id]",params:{id:item.task_id,section:"quiz"},
+        })}/>:null}
+      </View>):<Text style={ui.muted}>Chưa đủ dữ liệu để đánh giá</Text>}
+    </View>:null}
+    <SectionHeading title="Ôn tập theo trang tài liệu"/>
     <RemoteState loading={weaknesses.loading} error={weaknesses.error} onRetry={()=>void weaknesses.reload()}/>
     {!weaknesses.loading&&!weaknesses.error?<View style={ui.card}>
       {reviewGroups.length?reviewGroups.slice(0,5).map(group=><Text key={`${group.document_id}:${group.source_page}`} style={ui.muted}>
@@ -83,5 +129,116 @@ export default function StatisticsScreen(){
       </Text>):<Text style={ui.muted}>{weaknesses.data?.groups.some(group=>group.sufficient_data)?"Chưa có phần nào đạt ngưỡng cần ôn lại.":"Chưa đủ dữ liệu để xác định phần cần ôn lại theo tài liệu."}</Text>}
       {weaknesses.data?<PrimaryButton label="Xem chi tiết phần cần ôn" secondary onPress={()=>router.push({pathname:"/flashcards/weaknesses",params:subjectId?{subjectId}:{}})}/>:null}
     </View>:null}
-  </StudyScreen>;
+  </>;
 }
+
+async function recentRows<T>(load:(offset:number)=>Promise<T[]>,timestamp:(row:T)=>string,since:number){
+  const rows:T[]=[];
+  for(let offset=0;;offset+=50){
+    const page=await load(offset);
+    const current=page.filter(row=>new Date(timestamp(row)).getTime()>=since);
+    rows.push(...current);
+    if(page.length<50||current.length<page.length)return rows;
+  }
+}
+
+function PeriodStats({period}:{period:"week"|"month"}){
+  const {runAuthenticated}=useAuth();
+  const zone=deviceTimezone();
+  const today=todayInZone(zone)??new Date().toISOString().slice(0,10);
+  const {start,end}=calendarRange(today,period);
+  const stats=useRemote(useCallback(async()=>{
+    const [year,month,day]=start.split("-").map(Number);
+    const since=new Date(year,month-1,day).getTime();
+    const schedule=(async()=>{
+      const status=await runAuthenticated(token=>studyApi.status(token));
+      if(!status.enabled)return [];
+      const plans=await listStudyPlans(runAuthenticated);
+      const days=[];
+      for(const plan of plans){
+        days.push(...await runAuthenticated(token=>studyApi.calendar(token,plan.id,start,end)));
+      }
+      return days;
+    })();
+    const quiz=recentRows(offset=>runAuthenticated(token=>reviewApi.results(token,offset)),row=>row.completed_at,since);
+    const cards=(async()=>{
+      const status=await runAuthenticated(token=>flashcardApi.status(token));
+      if(!status.enabled)return null;
+      return recentRows(offset=>runAuthenticated(token=>flashcardApi.history(token,offset)),row=>row.reviewed_at,since);
+    })();
+    const [days,results,reviews]=await Promise.all([schedule,quiz,cards]);
+    const latest=new Map((reviews??[]).slice().reverse().map(item=>[item.card_id,item.rating]));
+    return {
+      planned:days.reduce((total,item)=>total+item.tasks,0),
+      completed:days.reduce((total,item)=>total+item.completed,0),
+      attempts:results.length,
+      average:results.length?results.reduce((sum,item)=>sum+item.percentage,0)/results.length/10:null,
+      reviewed:latest.size,
+      remembered:[...latest.values()].filter(rating=>rating==="good"||rating==="easy").length,
+      flashcardsEnabled:reviews!==null,
+    };
+  },[end,runAuthenticated,start]));
+  const data=stats.data;
+  return <>
+    <Text style={ui.caption}>{formatStudyDate(start)} – {formatStudyDate(end)}</Text>
+    <RemoteState loading={stats.loading} error={stats.error} onRetry={()=>void stats.reload()}/>
+    {data&&!stats.loading&&!stats.error?<>
+      <View style={ui.card}>
+        <SectionHeading title="Bài học theo lịch"/>
+        {data.planned>0?<View style={styles.overview}>
+          <CompletionRing percent={100*data.completed/data.planned}/>
+          <View style={styles.overviewText}>
+            <Text style={ui.cardTitle}>{data.completed}/{data.planned} bài đã hoàn thành</Text>
+            <Text style={ui.caption}>Tính những bài xếp lịch trong kỳ này.</Text>
+          </View>
+        </View>:<Text style={ui.muted}>Chưa có bài được xếp lịch trong kỳ này.</Text>}
+      </View>
+      <View style={ui.card}>
+        <SectionHeading title="Điểm Quiz trung bình"/>
+        <Text style={data.average!==null?ui.sectionTitle:ui.muted}>{data.average!==null
+          ?`${data.average.toLocaleString("vi-VN",{maximumFractionDigits:1})}/10 · ${data.attempts} lượt`
+          :"Chưa có bài Quiz đã nộp trong kỳ này."}</Text>
+      </View>
+      <View style={ui.card}>
+        <SectionHeading title="Ghi nhớ Flashcard"/>
+        <Text style={ui.muted}>{data.flashcardsEnabled
+          ?data.reviewed?`${data.remembered}/${data.reviewed} thẻ được đánh giá Nhớ hoặc Dễ ở lượt mới nhất trong kỳ này.`:"Chưa ôn thẻ trong kỳ này."
+          :"Tính năng thẻ ghi nhớ hiện chưa được bật."}</Text>
+      </View>
+    </>:null}
+  </>;
+}
+
+const ringSize=108;
+const halfRing=ringSize/2;
+
+function CompletionRing({percent}:{percent:number}){
+  const value=Math.max(0,Math.min(100,percent));
+  return <View accessibilityRole="progressbar" accessibilityLabel="Tỷ lệ hoàn thành lộ trình"
+    accessibilityValue={{min:0,max:100,now:Math.round(value)}} style={styles.ring}>
+    {([false,true] as const).map(second=>{
+      const degrees=(second?Math.max(0,value-50):Math.min(value,50))*3.6;
+      return <View key={String(second)} style={[styles.ringClip,{left:second?0:halfRing}]}>
+        <View style={[styles.ringRotor,{left:second?0:-halfRing,transform:[{rotate:`${degrees}deg`}]}]}>
+          <View style={[styles.ringFill,{left:second?halfRing:0}]}/>
+        </View>
+      </View>;
+    })}
+    <View style={styles.ringCenter}><Text style={ui.sectionTitle}>{Math.round(value)}%</Text><Text style={ui.caption}>Hoàn thành</Text></View>
+  </View>;
+}
+
+const styles=StyleSheet.create({
+  segments:{flexDirection:"row",gap:6,flexWrap:"wrap"},
+  overview:{flexDirection:"row",alignItems:"center",gap:14,paddingVertical:4},
+  overviewText:{flex:1,minWidth:0,gap:8},
+  metric:{flexDirection:"row",gap:7,alignItems:"center"},
+  metricCopy:{flex:1,minWidth:0},
+  metricIcon:{width:33,height:33,borderRadius:11,backgroundColor:colors.primarySoft,alignItems:"center",justifyContent:"center"},
+  ring:{width:ringSize,height:ringSize,borderRadius:halfRing,backgroundColor:colors.accent,overflow:"hidden",alignItems:"center",justifyContent:"center"},
+  ringClip:{position:"absolute",top:0,width:halfRing,height:ringSize,overflow:"hidden"},
+  ringRotor:{position:"absolute",top:0,width:ringSize,height:ringSize},
+  ringFill:{position:"absolute",top:0,width:halfRing,height:ringSize,backgroundColor:colors.primary},
+  ringCenter:{width:ringSize-16,height:ringSize-16,borderRadius:halfRing,backgroundColor:colors.surface,alignItems:"center",justifyContent:"center"},
+  topic:{gap:6,borderTopWidth:1,borderColor:colors.border,paddingTop:12},
+});

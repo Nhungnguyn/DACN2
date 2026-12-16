@@ -25,10 +25,7 @@ def assessment(attempts):
             "level": ("review" if correct * 100 < answered * 70 else "on_track") if demonstrated else "insufficient"}
 
 
-def preview(db, owner, plan):
-    tasks = sorted(study_plans.active_tasks(db, owner, plan.id), key=lambda task: -task.priority)
-    if not tasks or not all(task.resource_key.startswith("gemini:") for task in tasks):
-        raise HTTPException(409, "Đề xuất này dành cho lộ trình có bài học theo chủ đề.")
+def quiz_evidence(db, owner, tasks):
     by_quiz = defaultdict(list)
     results = db.scalars(select(QuizResult).join(Quiz, Quiz.id == QuizResult.quiz_id).where(
         QuizResult.user_id == owner, Quiz.user_id == owner, Quiz.id.in_({t.quiz_id for t in tasks if t.quiz_id}),
@@ -38,7 +35,19 @@ def preview(db, owner, plan):
         questions = [question for question in snapshot["questions"] if question.get("selected_index") is not None] if snapshot else []
         if questions:
             by_quiz[result.quiz_id].append((result.id, questions))
-    reviews = [{"task_id": str(task.id), "title": task.title, **assessment(by_quiz[task.quiz_id])} for task in tasks]
+    return by_quiz
+
+
+def task_assessment(task, evidence):
+    return {"task_id": str(task.id), "title": task.title, **assessment(evidence[task.quiz_id])}
+
+
+def preview(db, owner, plan):
+    tasks = sorted(study_plans.active_tasks(db, owner, plan.id), key=lambda task: -task.priority)
+    if not tasks or not all(task.resource_key.startswith("gemini:") for task in tasks):
+        raise HTTPException(409, "Đề xuất này dành cho lộ trình có bài học theo chủ đề.")
+    by_quiz = quiz_evidence(db, owner, tasks)
+    reviews = [task_assessment(task, by_quiz) for task in tasks]
     weak = {row["task_id"] for row in reviews if row["level"] == "review"}
     changes = []
     if weak and plan.exam_date > local_today(study_plans.clock(), plan.timezone) and not any(t.status == "in_progress" for t in tasks):

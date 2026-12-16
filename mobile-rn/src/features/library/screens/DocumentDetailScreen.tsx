@@ -70,10 +70,20 @@ export default function DocumentDetailScreen() {
       {Platform.OS === "web" ? <PrimaryButton label="Tải PDF" secondary loading={pdfAction === "download"} disabled={pdfAction !== null} onPress={() => void handlePdf("download")} /> : null}
       {pdfError ? <Text accessibilityRole="alert" style={ui.error}>{friendlyError(pdfError)}</Text> : null}
       <PrimaryButton label="Tóm tắt bằng AI" secondary disabled={metadata.data.status!=="ready"||metadata.data.chunk_count===0} onPress={()=>router.push({pathname:"/learning/summary/[id]",params:{id}})} />
-      <PrimaryButton label="Tạo bài kiểm tra bằng AI" secondary disabled={metadata.data.status!=="ready"||metadata.data.chunk_count===0} onPress={()=>router.push({pathname:"/learning/create-quiz",params:{documentId:id}})} />
-      <PrimaryButton label="Bộ đề đã lưu của PDF" secondary onPress={()=>router.push({pathname:"/learning/quizzes/[id]",params:{id}})} />
-      {planner.data?.enabled&&!planner.error&&metadata.data.status==="ready"?<PrimaryButton label="Lập lộ trình từ PDF này" secondary
-        onPress={()=>router.push({pathname:"/study/new",params:{documentId:id,subjectId:metadata.data!.subject_id}})}/>:null}
+      <View style={ui.card}>
+        <Text style={ui.sectionTitle}>Bạn muốn học PDF này thế nào?</Text>
+        {planner.data?.enabled&&!planner.error&&metadata.data.status==="ready"&&metadata.data.chunk_count>0?<>
+          <PrimaryButton label="Học toàn bộ tài liệu" onPress={()=>router.push({
+            pathname:"/study/new",params:{documentId:id,subjectId:metadata.data!.subject_id,scope:"full"},
+          })}/>
+          {planner.data.curriculum_configured?<PrimaryButton label="Học kiến thức trọng tâm" secondary onPress={()=>router.push({
+            pathname:"/study/new",params:{documentId:id,subjectId:metadata.data!.subject_id,scope:"priority"},
+          })}/>:null}
+        </>:null}
+        <PrimaryButton label="Ôn tập nhanh" secondary onPress={()=>router.push({pathname:"/learning/quizzes/[id]",params:{id,mode:"practice"}})} />
+        <Text style={ui.caption}>Chuẩn bị kiểm tra</Text>
+        <PrimaryButton label="Tạo bài kiểm tra bằng AI" secondary disabled={metadata.data.status!=="ready"||metadata.data.chunk_count===0} onPress={()=>router.push({pathname:"/learning/create-quiz",params:{documentId:id}})} />
+      </View>
       {metadata.data.processing_error ? <Text style={ui.error}>{metadata.data.processing_error}</Text> : null}
       {metadata.data.chunk_count === 0 ? <>
         <Text style={ui.muted}>Có thể thử trích xuất lại file đã lưu. File scan vẫn cần OCR, hiện chưa hỗ trợ.</Text>

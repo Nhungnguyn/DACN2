@@ -4,21 +4,28 @@ import { useAuth } from "../../../auth/AuthContext";
 import { PrimaryButton } from "../../../components/PrimaryButton";
 import { libraryApi, type StudyDocument } from "../../../services/library";
 import { documentState } from "../presentation";
-import { useRemoteList } from "../hooks/useRemote";
+import { useRemote, useRemoteList } from "../hooks/useRemote";
 import { formatFileSize, Heading, RemoteState, ui } from "./LibraryUI";
 
 export function canUseQuizSource(document: StudyDocument) {
   return document.status === "ready" && document.chunk_count > 0;
 }
 
-export function QuizSourcePicker({ subjectNames, onChoose, onClose }: {
-  subjectNames: ReadonlyMap<string, string>;
+export function QuizSourcePicker({ onChoose, onClose }: {
   onChoose: (document: StudyDocument) => void;
   onClose: () => void;
 }) {
   const { runAuthenticated } = useAuth();
   const documents = useRemoteList(useCallback((offset: number) =>
     runAuthenticated(token => libraryApi.documents(token, undefined, offset)), [runAuthenticated]));
+  const subjects = useRemote(useCallback(async () => {
+    const names = new Map<string, string>();
+    for (let offset = 0; ; offset += 100) {
+      const page = await runAuthenticated(token => libraryApi.subjects(token, offset));
+      for (const subject of page) names.set(subject.id, subject.name);
+      if (page.length < 100) return names;
+    }
+  }, [runAuthenticated]));
   const usable = documents.data.some(canUseQuizSource);
   return <Modal visible transparent animationType="fade" onRequestClose={onClose}>
     <View style={[ui.overlay, { padding: 12 }]}>
@@ -30,7 +37,7 @@ export function QuizSourcePicker({ subjectNames, onChoose, onClose }: {
             ? <Text style={ui.muted}>Chưa có PDF đã trích xuất văn bản để tạo đề.</Text> : null}
           {!documents.error ? documents.data.map(document => {
             const eligible = canUseQuizSource(document);
-            const subject = subjectNames.get(document.subject_id);
+            const subject = subjects.data?.get(document.subject_id);
             const repeatedTitle = documents.data.some(item => item.id !== document.id && item.title === document.title);
             const uploaded = repeatedTitle ? new Date(document.created_at).toLocaleString("vi-VN", {
               dateStyle: "short", timeStyle: "short",

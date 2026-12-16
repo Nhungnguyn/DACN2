@@ -263,6 +263,19 @@ def schedule(db, owner, identifier, payload, lessons, edits=None, *, existing=()
     return now, assigned, projected
 
 
+def priority_order(state, order):
+    topics = set(state.get("priority_topics", []))
+    if order is not None or not topics:
+        return order
+    lessons = state["lessons"]
+    first = {number for number, lesson in enumerate(lessons, 1) if topics.intersection(lesson["topic_refs"])}
+    # Validation requires prerequisites to have lower lesson numbers.
+    for number in range(len(lessons), 0, -1):
+        if number in first:
+            first.update(lessons[number - 1]["requires"])
+    return sorted(range(1, len(lessons) + 1), key=lambda number: (number not in first, number))
+
+
 def draft_response(db, owner, identifier, state, edits=None, order=None):
     plan = db.scalar(select(StudyPlan).where(StudyPlan.id == identifier, StudyPlan.user_id == owner))
     lessons = []
@@ -273,7 +286,7 @@ def draft_response(db, owner, identifier, state, edits=None, order=None):
             lessons.append(lesson | {"lesson_number": number, "title": task.title, "minutes": task.duration_minutes, "scheduled_for": task.scheduled_for})
     elif state["status"] == "completed":
         payload = CurriculumInput.model_validate(state["input"])
-        _, _, lessons = schedule(db, owner, identifier, payload, state["lessons"], edits, order=order)
+        _, _, lessons = schedule(db, owner, identifier, payload, state["lessons"], edits, order=priority_order(state, order))
     status, error = state["status"], state["error"]
     if status == "analyzing" and state.get("in_flight") and time() - state.get("step_started_at", state["started_at"]) > 180:
         status, error = "failed", "Lượt Gemini trước bị gián đoạn khi đang gửi; không tự gửi lại để tránh tính phí trùng."
@@ -284,7 +297,7 @@ def draft_response(db, owner, identifier, state, edits=None, order=None):
             "phase": "interrupted" if status == "failed" and state.get("in_flight") else state["phase"],
             "completed_batches": state["completed_batches"], "total_batches": state["total_batches"],
             "successful_calls": state["successful_calls"], "maximum_calls": state["maximum_calls"],
-            "in_flight": bool(state.get("in_flight")), "topics": topics,
+            "in_flight": bool(state.get("in_flight")), "topics": topics, "priority_topics": state.get("priority_topics", []),
             "lessons": [{key: value for key, value in lesson.items() if key != "source_chunk_ids"} for lesson in lessons],
             "validation": state.get("validation")}
 
@@ -333,7 +346,7 @@ def start(db, owner, payload, generate, allowed_scope, call_limit, *, single=Fal
     return draft_response(db, owner, identifier, state)
 
 
-def advance(db, owner, identifier, expected_calls, generate, *, confirm_topics=False):
+def advance(db, owner, identifier, expected_calls, generate, *, confirm_topics=False, priority_topics=()):
     path = path_for(owner, identifier)
     state = read(path)
     if state["status"] != "analyzing":
@@ -359,6 +372,11 @@ def advance(db, owner, identifier, expected_calls, generate, *, confirm_topics=F
         state = read(path)
         if state["successful_calls"] != expected_calls or state.get("in_flight"):
             raise HTTPException(409, "Tiến độ đã thay đổi. Tải lại bản nháp trước khi tiếp tục.")
+        if priority_topics:
+            if single or state["phase"] != "lesson" or not confirm_topics:
+                raise HTTPException(422, "Chỉ chọn chủ đề ưu tiên ở bước xác nhận chủ đề.")
+            if len(set(priority_topics)) != len(priority_topics) or max(priority_topics) > len(state["topics"]):
+                raise HTTPException(422, "Chọn các chủ đề khác nhau trong danh sách đã xác minh.")
         if single:
             system, user_data, output_tokens = SINGLE_SYSTEM, single_input(payload, batches[0]), LESSON_OUTPUT_TOKENS
         elif state["phase"] == "map":
@@ -386,6 +404,7 @@ def advance(db, owner, identifier, expected_calls, generate, *, confirm_topics=F
             }
             if len(LESSON_SYSTEM.encode("utf-8")) + json_bytes(user_data) > LESSON_INPUT_BYTES:
                 raise HTTPException(413, "Chủ đề đã phân tích vượt giới hạn nội dung bài học an toàn.")
+            state["priority_topics"] = sorted(priority_topics)
             system, output_tokens = LESSON_SYSTEM, LESSON_OUTPUT_TOKENS
         else:
             raise HTTPException(409, "Giai đoạn phân tích không hợp lệ.")
@@ -456,10 +475,14 @@ def edit_or_publish(db, owner, identifier, edits, *, publish=False, order=None):
     if prepare(db, owner, payload, single=single)[0]["scope_digest"] != state["scope"]:
         raise HTTPException(409, "Nguồn PDF đã thay đổi. Cần kiểm tra lại phạm vi trước khi lưu.")
     base = PlanInput.model_validate(payload.model_dump(exclude={"page_start", "page_end"}))
-    now, assigned, _ = schedule(db, owner, identifier, base, state["lessons"], edits, order=order)
-    lesson_contents = {
-        candidate.key: state["lessons"][int(candidate.key.rsplit(":",1)[-1])-1] for candidate, _ in assigned
-    }
+    now, assigned, _ = schedule(db, owner, identifier, base, state["lessons"], edits, order=priority_order(state, order))
+    topics = state.get("topics", [])
+    lesson_contents = {}
+    for candidate, _ in assigned:
+        lesson = state["lessons"][int(candidate.key.rsplit(":",1)[-1])-1]
+        lesson_contents[candidate.key] = lesson | {
+            "topic_titles": [topics[ref-1]["title"] for ref in lesson.get("topic_refs", []) if 1<=ref<=len(topics)],
+        }
     if (single or state.get("two_step_pilot")) and db.get_bind().dialect.name != "sqlite" and db.scalar(text("SELECT version_num FROM alembic_version")) == "20261216_0004":
         lesson_contents = None
     return study_plans.persist_plan(db, owner, base, assigned, now, identifier=identifier,
@@ -482,6 +505,8 @@ def lesson_for_task(db, owner, task_id):
         _, identifier, index = task.resource_key.split(":")
         state = read(path_for(owner, identifier))
         lesson = state["lessons"][int(index) - 1]
+        topics = state.get("topics", [])
+        lesson = lesson | {"topic_titles": [topics[ref-1]["title"] for ref in lesson.get("topic_refs", []) if 1<=ref<=len(topics)]}
         if "source_chunk_ids" not in lesson and state.get("sources"):
             lesson = lesson | {"source_chunk_ids": [
                 state["sources"][ref - 1]["chunk_id"] for ref in lesson["source_refs"]

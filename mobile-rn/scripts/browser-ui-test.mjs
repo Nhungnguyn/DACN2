@@ -117,8 +117,10 @@ try{
   await viewport(1440,1000);await send("Page.navigate",{url:origin});await waitText("Chào mừng trở lại");
   await fill("Email","ui-fixture@example.com");await fill("Mật khẩu","Ui-fixture-password-2026!");await click("Đăng nhập");
   await waitText("Bắt đầu từ tài liệu của bạn");
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('[role=tab]')].map(e=>e.textContent.trim())"),["Trang chủ","Lộ trình","Tài liệu","Ôn tập","Cá nhân"]);
-  await shot("home-empty-desktop.png");await viewport(390,844);await shot("home-empty-mobile.png");
+  await until(()=>evaluate("!!document.querySelector('[data-testid=desktop-sidebar]')"),"desktop sidebar");
+  await shot("home-empty-desktop.png");await viewport(390,844);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[role=tab]')].filter(e=>e.getClientRects().length).map(e=>e.textContent.trim())"),["Trang chủ","Lộ trình","Học tập","Cá nhân"]);
+  await shot("home-empty-mobile.png");
   await click("Gia sư AI");await waitText("Thêm PDF để bắt đầu hỏi đáp");
   await fill("Câu hỏi cho StudyAI","Bản nháp khi chưa có PDF");
   assert.equal(await draftValue(),"Bản nháp khi chưa có PDF");assert.equal(await isSendDisabled(),true);assert.equal(data.asks,0);await shot("chat-empty-mobile.png");
@@ -179,7 +181,7 @@ try{
   await click("Đóng");
   await viewport(768,900);await shot("chat-ready-tablet.png");
   await viewport(1440,1000);await shot("chat-ready-desktop.png");
-  await click("Ôn tập");await waitText("Tính năng đang được hoàn thiện.");assert.ok(!/migration|schema|database/i.test(await body()));await shot("review-desktop.png");
+  await click("Quiz");await waitText("Tính năng đang được hoàn thiện.");assert.ok(!/migration|schema|database/i.test(await body()));await shot("review-desktop.png");
   for(const route of ["/flashcards","/flashcards/review","/flashcards/history","/flashcards/weaknesses",`/flashcards/decks/${randomUUID()}`,"/study","/study/new",`/study/plans/${randomUUID()}`,`/study/edit/${randomUUID()}`,`/study/tasks/${randomUUID()}`]){
     console.log('Checking deep link',route);await send("Page.navigate",{url:origin+route});await waitText("Tính năng đang được hoàn thiện.");assert.ok(!/migration|schema|database/i.test(await body()));
   }
@@ -192,26 +194,27 @@ try{
   await until(async()=>{const current=await body();return current.includes(firstDocument.title)&&!current.includes(secondDocument.title);},"switch back to first subject");
   await shot("documents-by-subject-desktop.png");
   await send("Page.navigate",{url:origin});await waitText("Tài liệu mới thêm");await shot("home-data-desktop.png");
-  for(const width of [1023,1024,1440,768,390,320]){
+  for(const width of [1023,1024,1366,1920,768,430,375,320]){
     await viewport(width,width<600?844:900);
     await until(()=>evaluate(`(()=>{
-      const tabs=[...document.querySelectorAll('[role="tab"]')].map(tab=>tab.getBoundingClientRect());
-      const content=document.querySelector('[aria-label^="Chào "]')?.getBoundingClientRect();
-      if(tabs.length!==5||!content)return false;
-      if(${width}>=1024)return tabs.every(tab=>tab.left===tabs[0].left&&tab.right<=content.left)&&tabs[0].bottom<=tabs[1].top;
-      return tabs.every(tab=>tab.top===tabs[0].top)&&tabs[0].top>content.bottom&&tabs[0].bottom<=innerHeight;
+      const tabs=[...document.querySelectorAll('[role="tab"]')].filter(tab=>tab.getClientRects().length).map(tab=>tab.getBoundingClientRect());
+      const content=document.querySelector('[aria-label^="Xin chào, "]')?.getBoundingClientRect();
+      const sidebar=document.querySelector('[data-testid="desktop-sidebar"]')?.getBoundingClientRect();
+      if(!content)return false;
+      if(${width}>=1024)return tabs.length===0&&!!sidebar&&sidebar.right<=content.left;
+      return tabs.length===4&&!sidebar&&tabs.every(tab=>tab.top===tabs[0].top)&&tabs[0].top>content.bottom&&tabs[0].bottom<=innerHeight;
     })()`),`navigation position at ${width}px`);
-    if(width===1440)await shot("home-sidebar-1440.png");
+    if(width>=1366)await shot(`home-sidebar-${width}.png`);
   }
   await viewport(320,740);await shot("home-data-small-mobile.png");
-  await click("Chọn PDF để tạo đề");await waitText("Chọn PDF để tạo đề");
+  await clickLabel("Chọn PDF để tạo đề");await waitText("Chọn PDF để tạo đề");
   await until(()=>evaluate(`!!document.querySelector('[aria-label="Dùng PDF PDF thứ hai"]')`),"PDF choices loaded");
   await shot("home-quiz-picker-320.png");
   await clickLabel("Dùng PDF PDF thứ hai");await waitText("Tên bộ đề");
   assert.equal(await evaluate("new URLSearchParams(location.search).get('documentId')"),secondDocument.id);
   const originalStatuses=data.documents.map(document=>document.status);
   data.documents.forEach(document=>{document.status="uploaded";});
-  await send("Page.navigate",{url:origin});await waitText("Chọn PDF để tạo đề");await click("Chọn PDF để tạo đề");
+  await send("Page.navigate",{url:origin});await waitText("Tài liệu mới thêm");await clickLabel("Chọn PDF để tạo đề");
   await waitText("Chưa có PDF đã trích xuất văn bản để tạo đề");
   assert.equal(await evaluate(`document.querySelector('[aria-label="Dùng PDF PDF thứ hai"]').getAttribute('aria-disabled')`),"true");
   await viewport(390,844);await shot("home-quiz-unavailable-390.png");

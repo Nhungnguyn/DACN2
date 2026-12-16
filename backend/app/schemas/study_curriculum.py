@@ -101,6 +101,16 @@ class LessonView(LessonContent):
     scheduled_for: date | None
 
 
+class LessonPrerequisite(Input):
+    task_id: UUID
+    title: str
+    completed: bool
+
+
+class LessonDetail(LessonView):
+    prerequisites: list[LessonPrerequisite]
+
+
 class DraftLessonView(LessonView):
     lesson_number: Reference
 
@@ -160,6 +170,7 @@ class CurriculumQuote(Input):
 class CurriculumAdvance(Input):
     expected_successful_calls: int = Field(ge=0, strict=True)
     confirm_topics: bool = Field(default=False, strict=True)
+    priority_topics: list[Reference] = Field(default_factory=list, max_length=16)
 
 
 class ValidationIssue(Input):
@@ -189,4 +200,5 @@ class CurriculumDraft(Input):
     in_flight: bool
     lessons: list[DraftLessonView]
     topics: list[VerifiedTopicView] = Field(default_factory=list)
+    priority_topics: list[Reference] = Field(default_factory=list)
     validation: CurriculumValidation | None = None

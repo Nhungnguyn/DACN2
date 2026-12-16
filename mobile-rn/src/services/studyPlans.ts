@@ -11,6 +11,8 @@ export type ProgressInput={status:TaskStatus;expected_version:number;request_id:
 export type StudySession={id:string;task_id:string;from_status:TaskStatus;to_status:TaskStatus;previous_date:string|null;new_date:string|null;reported_minutes:number|null;reason:string;created_at:string};
 export type PlannerStatus={enabled:boolean;flashcards_enabled:boolean;goals_enabled?:boolean;curriculum_configured?:boolean;message:string};
 export type Dashboard={today:string;timezone:string;tasks:StudyTask[];today_count:number;overdue_count:number;unscheduled_count:number;completed_today:number;message:string};
+export type OutlineLesson=Pick<StudyTask,"id"|"title"|"status"|"duration_minutes"|"scheduled_for"> & {chapter:string|null};
+export type PlanOutline={documents:{id:string;title:string}[];lessons:OutlineLesson[];last_activity_at:string|null;resume_task_id:string|null};
 export type CalendarDay={day:string;tasks:number;completed:number;planned_minutes:number};
 type PreviewTask={title:string;minutes:number;scheduled_for:string|null};
 export type PlanPreview={fingerprint:string;previous:PreviewTask[];proposed:PreviewTask[];completed_count:number};
@@ -26,41 +28,51 @@ export type LessonEdit={title:string;minutes:number};
 export type DraftLesson=Lesson & {lesson_number:number};
 export type VerifiedTopic={topic_number:number;title:string;objective:string;summary:string;concepts:string[];evidence:{page_start:number;page_end:number;quote:string}[]};
 export type CurriculumIssueCode="invalid_json"|"invalid_structure"|"missing_field"|"unknown_chunk"|"invalid_page"|"source_mismatch"|"missing_topic"|"insufficient_detail"|"invalid_prerequisite";
-export type CurriculumDraft={id:string;status:"analyzing"|"completed"|"failed";error:string|null;plan_id:string|null;phase:"map"|"reduce"|"lesson"|"complete"|"interrupted";completed_batches:number;total_batches:number;successful_calls:number;maximum_calls:number;in_flight:boolean;lessons:DraftLesson[];topics:VerifiedTopic[];validation?:{stage:"map"|"reduce"|"lesson";valid_lessons:number[];issues:{code:CurriculumIssueCode;lesson?:number|null;topic?:number|null;field?:string|null}[]}|null};
+export type CurriculumDraft={id:string;status:"analyzing"|"completed"|"failed";error:string|null;plan_id:string|null;phase:"map"|"reduce"|"lesson"|"complete"|"interrupted";completed_batches:number;total_batches:number;successful_calls:number;maximum_calls:number;in_flight:boolean;lessons:DraftLesson[];topics:VerifiedTopic[];priority_topics?:number[];validation?:{stage:"map"|"reduce"|"lesson";valid_lessons:number[];issues:{code:CurriculumIssueCode;lesson?:number|null;topic?:number|null;field?:string|null}[]}|null};
 
 export const curriculumApi={
   quote:(token:string,input:CurriculumInput)=>call<CurriculumQuote>(token,"/curricula/quote","POST",input),
   analyze:(token:string,input:CurriculumInput)=>request<CurriculumDraft>("/study/curricula",{method:"POST",body:input,accessToken:token,timeoutMs:120000}),
   draft:(token:string,id:string)=>call<CurriculumDraft>(token,`/curricula/${id}`),
-  advance:(token:string,id:string,expectedCalls:number,confirmTopics=false)=>request<CurriculumDraft>(`/study/curricula/${id}/advance`,{method:"POST",accessToken:token,timeoutMs:135000,body:{expected_successful_calls:expectedCalls,confirm_topics:confirmTopics}}),
+  advance:(token:string,id:string,expectedCalls:number,confirmTopics=false,priorityTopics:number[]=[])=>request<CurriculumDraft>(`/study/curricula/${id}/advance`,{method:"POST",accessToken:token,timeoutMs:135000,body:{expected_successful_calls:expectedCalls,confirm_topics:confirmTopics,...(priorityTopics.length?{priority_topics:priorityTopics}:{})}}),
   preview:(token:string,id:string,lessons:LessonEdit[],order?:number[])=>call<CurriculumDraft>(token,`/curricula/${id}/preview`,"POST",{lessons,order}),
   publish:(token:string,id:string,lessons:LessonEdit[],order?:number[])=>call<Plan>(token,`/curricula/${id}/publish`,"POST",{lessons,order}),
-  lesson:(token:string,id:string)=>call<Lesson>(token,`/tasks/${id}/lesson`),
+  lesson:(token:string,id:string)=>call<Lesson & {prerequisites?:{task_id:string;title:string;completed:boolean}[]}>(token,`/tasks/${id}/lesson`),
   flashcards:(token:string,id:string)=>call<string>(token,`/tasks/${id}/flashcards`,"POST"),
 };
 
+type LessonAssessment = {task_id:string;title:string;attempts:number;answered:number;correct:number;level:"insufficient"|"review"|"on_track"};
 export type Adaptation = {
   fingerprint:string;
-  reviews:{task_id:string;title:string;attempts:number;answered:number;correct:number;level:"insufficient"|"review"|"on_track"}[];
+  reviews:LessonAssessment[];
   changes:{task_id:string;title:string;old_date:string|null;new_date:string|null;old_minutes:number;new_minutes:number;old_order:number;new_order:number}[];
 };
 
 export const studyApi={
+  assessments:(token:string,filters:{subjectId?:string;planId?:string}={})=>{
+    const query = new URLSearchParams();
+    if (filters.subjectId) query.set("subject_id", filters.subjectId);
+    if (filters.planId) query.set("plan_id", filters.planId);
+    return call<(LessonAssessment & {subject_name:string})[]>(token,`/assessments?${query}`);
+  },
   adaptation:(token:string,id:string)=>call<Adaptation>(token,`/plans/${id}/adaptation`),
   applyAdaptation:(token:string,id:string,fingerprint:string)=>call<Plan>(token,`/plans/${id}/adaptation`,"POST",{fingerprint}),
   status:(token:string)=>call<PlannerStatus>(token,"/status"),
   dashboard:(token:string,zone:string)=>call<Dashboard>(token,`/dashboard?timezone=${encodeURIComponent(zone)}`),
   plans:(token:string,offset=0)=>call<Plan[]>(token,`/plans?limit=50&offset=${offset}`),
   plan:(token:string,id:string)=>call<Plan>(token,`/plans/${id}`),
+  outline:(token:string,id:string)=>call<PlanOutline>(token,`/plans/${id}/outline`),
   previewCreation:(token:string,input:PlanInput)=>call<PlanPreview>(token,"/plans/preview","POST",input),
   previewUpdate:(token:string,id:string,input:PlanInput & {expected_version:number})=>call<PlanPreview>(token,`/plans/${id}/preview`,"POST",input),
   create:(token:string,input:PlanCommit)=>call<Plan>(token,"/plans","POST",input),
   update:(token:string,id:string,input:PlanCommit & {expected_version:number})=>call<Plan>(token,`/plans/${id}`,"PATCH",input),
   remove:(token:string,id:string)=>call<void>(token,`/plans/${id}`,"DELETE"),
   reschedule:(token:string,id:string,version:number)=>call<Plan>(token,`/plans/${id}/reschedule`,"POST",{expected_version:version}),
-  tasks:(token:string,id:string,options:{day?:string;unscheduled?:boolean;offset?:number}={})=>call<StudyTask[]>(token,`/plans/${id}/tasks?limit=50&offset=${options.offset??0}${options.day?`&day=${encodeURIComponent(options.day)}`:""}&unscheduled=${options.unscheduled??false}`),
+  tasks:(token:string,id:string,options:{day?:string;unscheduled?:boolean;unfinished?:boolean;limit?:number;offset?:number}={})=>call<StudyTask[]>(token,`/plans/${id}/tasks?limit=${options.limit??50}&offset=${options.offset??0}${options.day?`&day=${encodeURIComponent(options.day)}`:""}&unscheduled=${options.unscheduled??false}${options.unfinished?"&unfinished=true":""}`),
   task:(token:string,id:string)=>call<StudyTask>(token,`/tasks/${id}`),
   progress:(token:string,id:string,input:ProgressInput)=>call<StudySession>(token,`/tasks/${id}/progress`,"POST",input),
+  moveTask:(token:string,id:string,input:{day:string;expected_version:number;request_id:string})=>
+    call<StudySession>(token,`/tasks/${id}/reschedule`,"POST",input),
   calendar:(token:string,id:string,start:string,end:string)=>call<CalendarDay[]>(token,`/plans/${id}/calendar?start=${start}&end=${end}`),
   suggestions:(token:string,id:string)=>call<Recommendation[]>(token,`/plans/${id}/suggestions`),
   sessions:(token:string,id:string,offset=0)=>call<StudySession[]>(token,`/plans/${id}/sessions?limit=50&offset=${offset}`),

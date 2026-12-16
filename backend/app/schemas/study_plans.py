@@ -74,9 +74,16 @@ class VersionInput(Input):
     expected_version: int = Field(ge=0,strict=True)
 
 
-class TaskUpdate(VersionInput):
-    status: TaskStatus
+class TaskChange(VersionInput):
     request_id: str = Field(min_length=8,max_length=80,pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class TaskReschedule(TaskChange):
+    day: date
+
+
+class TaskUpdate(TaskChange):
+    status: TaskStatus
     actual_minutes: int | None = Field(default=None,ge=0,le=1440,strict=True)
 
 
@@ -101,6 +108,27 @@ class PlanResponse(PlanInput):
     completed_minutes: int
     reported_minutes: int | None
     progress_percent: float
+
+
+class OutlineDocument(BaseModel):
+    id: UUID
+    title: str
+
+
+class OutlineLesson(BaseModel):
+    id: UUID
+    title: str
+    status: TaskStatus
+    duration_minutes: int
+    scheduled_for: date | None
+    chapter: str | None
+
+
+class PlanOutline(BaseModel):
+    documents: list[OutlineDocument]
+    lessons: list[OutlineLesson]
+    last_activity_at: datetime | None
+    resume_task_id: UUID | None
 
 
 class TaskResponse(BaseModel):

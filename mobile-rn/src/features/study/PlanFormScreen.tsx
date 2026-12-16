@@ -1,35 +1,38 @@
 import { useCallback, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useAuth } from "../../auth/AuthContext";
 import { PrimaryButton } from "../../components/PrimaryButton";
+import { AppIcon } from "../../components/AppIcon";
+import { colors } from "../../theme";
 import { libraryApi } from "../../services/library";
 import { studyApi, type KnowledgeLevel, type Plan, type PlanInput, type PlanPreview } from "../../services/studyPlans";
 import { UploadPdfDialog } from "../library/components/UploadPdfDialog";
-import { BackLink, Choice, Field } from "../flashcards/components";
-import { Badge, Heading, Progress, RemoteState, StudyScreen, ui } from "../library/components/LibraryUI";
+import { Choice, Field } from "../flashcards/components";
+import { formatFileSize, RemoteState, ScreenTopBar, StudyScreen, ui } from "../library/components/LibraryUI";
 import { useRemote, useRemoteList } from "../library/hooks/useRemote";
 import { StudyGate } from "./components";
-import { deviceTimezone, formatStudyDate } from "./dateMath";
+import { addDays, deviceTimezone, formatStudyDate, todayInZone } from "./dateMath";
 import CurriculumPanel from "./CurriculumPanel";
 import { ExamDateField } from "./ExamDateField";
+import { documentState } from "../library/presentation";
 
 const headings = ["Chọn môn học và PDF", "Thiết lập mục tiêu", "Chọn cách lập lịch", "Kiểm tra và xác nhận"];
 const levels: [KnowledgeLevel, string][] = [
-  ["foundation", "Cần học nền tảng"], ["developing", "Đã biết một phần"], ["confident", "Khá tự tin"],
+  ["foundation", "Chưa học, muốn bắt đầu từ đầu"], ["developing", "Đã học nhưng chưa nắm vững"], ["confident", "Đã hiểu, muốn luyện đề"],
 ];
 
 export default function PlanFormScreen() { return <StudyGate><Loader /></StudyGate>; }
 
 function Loader() {
-  const { id, subjectId, documentId } = useLocalSearchParams<{ id?: string; subjectId?: string; documentId?: string }>();
+  const { id, subjectId, documentId, scope } = useLocalSearchParams<{ id?: string; subjectId?: string; documentId?: string; scope?: string }>();
   const { runAuthenticated } = useAuth();
   const plan = useRemote(useCallback(() => id ? runAuthenticated(token => studyApi.plan(token, id)) : Promise.resolve(null), [id, runAuthenticated]));
-  if (id && (!plan.data || plan.error)) return <StudyScreen><BackLink /><RemoteState loading={plan.loading} error={plan.error} onRetry={() => void plan.reload()} /></StudyScreen>;
-  return <Form key={id ?? documentId ?? "new"} initial={plan.data ?? undefined} preselectedSubject={subjectId} preselectedDocument={documentId} />;
+  if (id && (!plan.data || plan.error)) return <StudyScreen reading branded={false}><ScreenTopBar title="Chỉnh mục tiêu" /><RemoteState loading={plan.loading} error={plan.error} onRetry={() => void plan.reload()} /></StudyScreen>;
+  return <Form key={id ?? documentId ?? "new"} initial={plan.data ?? undefined} preselectedSubject={subjectId} preselectedDocument={documentId} focusTopics={scope==="priority"} />;
 }
 
-function Form({ initial, preselectedSubject, preselectedDocument }: { initial?: Plan; preselectedSubject?: string; preselectedDocument?: string }) {
+function Form({ initial, preselectedSubject, preselectedDocument, focusTopics }: { initial?: Plan; preselectedSubject?: string; preselectedDocument?: string; focusTopics:boolean }) {
   const { runAuthenticated } = useAuth();
   const subjects = useRemoteList(useCallback((offset: number) => runAuthenticated(token => libraryApi.subjects(token, offset)), [runAuthenticated]));
   const [step, setStep] = useState(initial ? 1 : 0);
@@ -41,7 +44,7 @@ function Form({ initial, preselectedSubject, preselectedDocument }: { initial?: 
   const [documentIds, setDocumentIds] = useState(initial?.document_ids ?? (preselectedSubject && preselectedDocument ? [preselectedDocument] : []));
   const feature = useRemote(useCallback(() => runAuthenticated(token => studyApi.status(token)), [runAuthenticated]));
   const [includeGoal, setIncludeGoal] = useState(!initial || !!initial.goal);
-  const [createWithAI, setCreateWithAI] = useState(false);
+  const [method, setMethod] = useState<"rules"|"gemini">();
   const [score, setScore] = useState(initial?.goal ? (initial.goal.target_score_tenths / 10).toString().replace(".", ",") : "8");
   const [level, setLevel] = useState<KnowledgeLevel>(initial?.goal?.knowledge_level ?? "developing");
   const [upload, setUpload] = useState(false);
@@ -52,9 +55,18 @@ function Form({ initial, preselectedSubject, preselectedDocument }: { initial?: 
   const documents = useRemoteList(useCallback((offset: number) => subjectId
     ? runAuthenticated(token => libraryApi.documents(token, subjectId, offset)) : Promise.resolve([]), [subjectId, runAuthenticated]));
   const withGoal = !!feature.data?.goals_enabled && includeGoal;
+  const aiConfigured = !!feature.data?.goals_enabled && feature.data.curriculum_configured === true;
+  const canChooseAI = aiConfigured && documentIds.length === 1 && withGoal;
+  const createWithAI = method==="gemini" || (method===undefined && focusTopics && canChooseAI);
+  const today=todayInZone(zone.trim());
   const scoreValue = Number(score.replace(",", "."));
   const validScore = /^(?:[1-9]|10)(?:[.,]\d)?$/.test(score) && scoreValue <= 10;
-  const validTargets = !!title.trim() && /^\d{4}-\d{2}-\d{2}$/.test(exam)
+  const firstDay = today ? addDays(today,1) : undefined;
+  const lastDay = today ? addDays(today,180) : undefined;
+  const parsedExam = new Date(`${exam}T00:00:00Z`);
+  const validExam = !!firstDay && !!lastDay && exam>=firstDay && exam<=lastDay
+    && Number.isFinite(parsedExam.getTime()) && parsedExam.toISOString().slice(0,10)===exam;
+  const validTargets = !!title.trim() && validExam
     && /^\d+$/.test(minutes) && Number(minutes) >= 1 && Number(minutes) <= 480 && !!zone.trim();
   const input: PlanInput | null = subjectId && documentIds.length > 0 && validTargets && (!withGoal || validScore)
     ? { title: title.trim(), subject_id: subjectId, document_ids: documentIds, exam_date: exam,
@@ -76,7 +88,7 @@ function Form({ initial, preselectedSubject, preselectedDocument }: { initial?: 
       setError("Kiểm tra tên, ngày thi, số phút học và điểm mục tiêu từ 1 đến 10.");
       return;
     }
-    if (step === 2 && createWithAI && (!withGoal || documentIds.length !== 1)) {
+    if (step === 2 && createWithAI && !canChooseAI) {
       setError("Để phân tích bằng Gemini, hãy chọn một PDF và nhập mục tiêu học tập.");
       return;
     }
@@ -107,13 +119,19 @@ function Form({ initial, preselectedSubject, preselectedDocument }: { initial?: 
       setBusy(false);
     }
   }
-  return <StudyScreen reading><BackLink />
-    <Heading title={initial ? "Chỉnh mục tiêu" : "Tạo lộ trình học tập"} subtitle={initial?.subject_name} />
+  return <StudyScreen reading branded={false}>
+    <ScreenTopBar title={initial ? "Chỉnh mục tiêu" : "Tạo lộ trình học tập"} />
     <RemoteState loading={feature.loading} error={feature.error} onRetry={() => void feature.reload()} />
-    <View style={ui.card}>
-      <Badge label={initial ? (step === 3 ? "Xem trước lịch" : "Mục tiêu hiện tại") : `Bước ${step + 1}/4`} />
-      <Text accessibilityRole="header" style={ui.sectionTitle}>{headings[step]}</Text>
-      {!initial ? <Progress label="Các bước tạo lộ trình" value={(step + 1) * 25} /> : null}
+    <View style={styles.stepIntro}>
+      <View style={styles.stepIcon}><AppIcon name={step===0?"book":step===1?"target":step===2?"route":"calendar"} color={colors.blue}/></View>
+      <View style={styles.stepText}>
+        <Text style={ui.caption}>{initial ? initial.subject_name : `Bước ${step + 1} / ${headings.length}`}</Text>
+        <Text accessibilityRole="header" style={ui.sectionTitle}>{headings[step]}</Text>
+        {!initial ? <View accessibilityRole="progressbar" accessibilityLabel="Các bước tạo lộ trình"
+          accessibilityValue={{min:0,max:4,now:step+1}} style={styles.segments}>
+          {headings.map((heading,index)=><View key={heading} style={[styles.segment,index<=step&&styles.segmentFilled]}/>)}
+        </View> : null}
+      </View>
     </View>
     {step === 0 ? <>
       {initial ? <Text style={ui.cardTitle}>{initial.subject_name}</Text> : <View style={ui.card}>
@@ -129,31 +147,43 @@ function Form({ initial, preselectedSubject, preselectedDocument }: { initial?: 
         <Text style={ui.cardTitle}>Tài liệu cần ôn · đã chọn {documentIds.length}</Text>
         <RemoteState loading={documents.loading} error={documents.error} onRetry={() => void documents.reload()} />
         {!documents.loading && !documents.error ? documents.data.filter(document => document.subject_id === subjectId).map(document =>
-          <Choice key={document.id} label={document.status === "ready" ? document.title : `${document.title} · Chưa sẵn sàng`}
+          <View key={document.id} style={{gap:4}}>
+          <Choice label={document.title}
             active={documentIds.includes(document.id)} disabled={!!initial?.generated || (withGoal && document.status !== "ready" && !documentIds.includes(document.id))}
-            onPress={() => setDocumentIds(ids => ids.includes(document.id) ? ids.filter(id => id !== document.id) : [...ids, document.id])} />) : null}
-        {!initial?.generated ? <PrimaryButton label="Tải PDF vào môn này" secondary onPress={() => setUpload(true)} /> : null}
+            onPress={() => setDocumentIds(ids => ids.includes(document.id) ? ids.filter(id => id !== document.id) : [...ids, document.id])} />
+          <Text style={ui.caption}>{formatFileSize(document.size_bytes)} · {documentState(document).label}</Text>
+          </View>) : null}
+        {!initial?.generated ? <Pressable accessibilityRole="button" style={styles.upload} onPress={() => setUpload(true)}>
+          <AppIcon name="plus"/><Text style={ui.eyebrow}>Tải PDF vào môn này</Text>
+        </Pressable> : null}
         {documents.hasMore ? <PrimaryButton label="Tải thêm PDF" secondary onPress={() => void documents.loadMore()} /> : null}
       </View> : null}
     </> : null}
     {step === 1 ? <View style={ui.card}>
       <Field label="Tên kế hoạch" value={title} onChange={setTitle} maxLength={160} />
-      <ExamDateField value={exam} onChange={setExam} disabled={false} />
+      <ExamDateField value={exam} onChange={setExam} disabled={false} firstDay={firstDay} lastDay={lastDay} />
+      {today?<View style={ui.row}>{[[1,"Ngày mai"],[3,"3 ngày nữa"],[7,"7 ngày nữa"]].map(([days,label])=>
+        <Choice key={days} label={String(label)} active={exam===addDays(today,Number(days))}
+          onPress={()=>setExam(addDays(today,Number(days)))}/>)}</View>:null}
       <Field label="Số phút có thể học mỗi ngày" value={minutes} onChange={setMinutes} maxLength={3} inputMode="numeric" />
       <Field label="Múi giờ" value={zone} onChange={setZone} maxLength={64} />
       {withGoal ? <>
         <Field label="Điểm mục tiêu (thang 10)" value={score} onChange={setScore} maxLength={4} inputMode="decimal" />
+        <View style={ui.row}>{[6,7,8,9,10].map(points=><Choice key={points} label={`${points} điểm`}
+          active={scoreValue===points} onPress={()=>setScore(String(points))}/>)}</View>
         <Text style={ui.cardTitle}>Trình độ hiện tại</Text>
-        <View style={ui.row}>{levels.map(([key, label]) => <Choice key={key} label={label} active={level === key} onPress={() => setLevel(key)} />)}</View>
+        <View style={styles.options}>{levels.map(([key, label]) => <Choice key={key} label={label} active={level === key} onPress={() => setLevel(key)} />)}</View>
       </> : feature.data?.goals_enabled ? <PrimaryButton label="Thêm điểm mục tiêu và trình độ" secondary onPress={() => setIncludeGoal(true)} />
         : feature.data && !feature.loading ? <Text style={ui.muted}>Điểm mục tiêu và trình độ chưa được bật trên môi trường này.</Text> : null}
     </View> : null}
     {step === 2 ? <View style={ui.card}>
-      <Choice label="Lộ trình cơ bản theo quy tắc" active={!createWithAI} onPress={() => setCreateWithAI(false)} />
+      <Choice label="Lộ trình cơ bản theo quy tắc" active={!createWithAI} onPress={() => setMethod("rules")} />
       <Text style={ui.muted}>Xếp lịch đọc PDF và ôn tập từ dữ liệu đã lưu.</Text>
-      {feature.data?.goals_enabled && feature.data.curriculum_configured !== false ? <>
-        <Choice label="Phân tích bằng Gemini" active={createWithAI} onPress={() => { setCreateWithAI(true); setIncludeGoal(true); }} />
-        <Text style={ui.muted}>Có thể kiểm tra phạm vi ở bước sau. Chỉ bắt đầu phân tích khi máy chủ xác nhận quyền dùng PDF và ngân sách.</Text>
+      {aiConfigured ? <>
+        <Choice label="Phân tích bằng Gemini" active={createWithAI} disabled={!canChooseAI} onPress={() => setMethod("gemini")} />
+        <Text style={ui.muted}>{canChooseAI
+          ? "Kiểm tra phạm vi và ngân sách, sau đó xác nhận chủ đề trước khi Gemini soạn bài."
+          : "Chọn một PDF và thiết lập điểm mục tiêu để dùng Gemini."}</Text>
       </> : <Text style={ui.caption}>Phân tích lộ trình bằng Gemini chưa được bật trên máy chủ này.</Text>}
     </View> : null}
     {step === 3 && input ? <>
@@ -170,7 +200,7 @@ function Form({ initial, preselectedSubject, preselectedDocument }: { initial?: 
       </>}
     </> : null}
     {error ? <Text accessibilityRole="alert" style={ui.error}>{error}</Text> : null}
-    <View style={ui.row}>
+    <View style={styles.options}>
       {step > 0 && (!initial || step !== 1 || !initial.generated) ? <PrimaryButton
         label={initial && step === 1 ? "Đổi tài liệu ôn" : "Quay lại bước trước"} secondary disabled={busy} onPress={goBack} /> : null}
       {step < 3 ? <PrimaryButton label="Tiếp tục" disabled={feature.loading || !!feature.error} onPress={continueWizard} /> : null}
@@ -181,6 +211,17 @@ function Form({ initial, preselectedSubject, preselectedDocument }: { initial?: 
     }} /> : null}
   </StudyScreen>;
 }
+
+const styles=StyleSheet.create({
+  stepIntro:{flexDirection:"row",alignItems:"center",gap:12,padding:14,backgroundColor:colors.blueSoft,borderRadius:16},
+  stepIcon:{width:42,height:42,borderRadius:14,backgroundColor:colors.surface,alignItems:"center",justifyContent:"center"},
+  stepText:{flex:1,gap:4},
+  segments:{flexDirection:"row",gap:5,marginTop:4},
+  segment:{flex:1,height:4,borderRadius:4,backgroundColor:"#CCDCF2"},
+  segmentFilled:{backgroundColor:colors.primary},
+  upload:{minHeight:70,borderWidth:1,borderStyle:"dashed",borderColor:"#94CDBD",borderRadius:14,backgroundColor:"#F1FBF7",alignItems:"center",justifyContent:"center",gap:4},
+  options:{gap:8},
+});
 
 function PreviewSchedule({ preview, editing }: { preview: PlanPreview; editing: boolean }) {
   const [expanded, setExpanded] = useState(false);

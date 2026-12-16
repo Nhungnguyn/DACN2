@@ -18,3 +18,12 @@ export function calendarRange(day:string,mode:"week"|"month"){
   return {start:iso(new Date(Date.UTC(value.getUTCFullYear(),value.getUTCMonth(),1))),end:iso(new Date(Date.UTC(value.getUTCFullYear(),value.getUTCMonth()+1,0)))};
 }
 export function deviceTimezone(){return Intl.DateTimeFormat().resolvedOptions().timeZone||"Asia/Ho_Chi_Minh";}
+
+export function todayInZone(timeZone: string) {
+  if (!timeZone) return null;
+  try {
+    const parts = new Intl.DateTimeFormat("en", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
+      .formatToParts(new Date());
+    return ["year", "month", "day"].map(key => parts.find(part => part.type === key)?.value).join("-");
+  } catch { return null; }
+}

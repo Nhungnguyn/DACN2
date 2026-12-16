@@ -6,11 +6,10 @@ import { colors, layout } from "../../theme";
 const tabs: { name: string; title: string; icon: IconName }[] = [
   { name: "index", title: "Trang chủ", icon: "home" },
   { name: "study", title: "Lộ trình", icon: "route" },
-  { name: "documents", title: "Tài liệu", icon: "file" },
-  { name: "review", title: "Ôn tập", icon: "cards" },
+  { name: "review", title: "Học tập", icon: "cards" },
   { name: "personal", title: "Cá nhân", icon: "profile" },
 ];
-const shortcutScreens = ["subjects", "chat", "flashcards"];
+const shortcutScreens = ["subjects", "chat", "flashcards", "documents"];
 
 export default function TabsLayout() {
   const { width } = useWindowDimensions();
@@ -18,22 +17,16 @@ export default function TabsLayout() {
   return <Tabs screenOptions={{
     headerShown: false, tabBarHideOnKeyboard: true,
     tabBarActiveTintColor: colors.primary, tabBarInactiveTintColor: colors.muted,
-    tabBarPosition: desktop ? "left" : "bottom",
-    tabBarLabelPosition: desktop ? "beside-icon" : "below-icon",
-    tabBarActiveBackgroundColor: desktop ? colors.primarySoft : undefined,
-    tabBarStyle: desktop ? {
-      backgroundColor: colors.surface, borderColor: colors.border, width: 216, minWidth: 216,
-      paddingTop: 20, paddingHorizontal: 12,
-    } : { backgroundColor: colors.surface, borderTopColor: colors.border, paddingTop: 6,
+    tabBarPosition: "bottom",
+    tabBarLabelPosition: "below-icon",
+    tabBarStyle: desktop ? { display: "none" } : { backgroundColor: colors.surface, borderTopColor: colors.border, paddingTop: 6,
       ...(Platform.OS === "web" ? { width: "100%", maxWidth: layout.maxWidth, alignSelf: "center", height: 68, paddingBottom: 6 } : { minHeight: 64 }) },
-    tabBarItemStyle: desktop ? { minHeight: 48, marginBottom: 5 } : { marginHorizontal: 1 },
+    tabBarItemStyle: { marginHorizontal: 1 },
   }}>
     {tabs.map(tab => <Tabs.Screen key={tab.name} name={tab.name} options={{
       title: tab.title, tabBarAccessibilityLabel: tab.title,
-      tabBarLabel: ({ color }) => <Text style={desktop
-        ? { color, fontSize: 15, lineHeight: 21, fontWeight: "600", marginLeft: 10 }
-        : { color, fontSize: width < 360 ? 10 : 11, lineHeight: 14, fontWeight: "600", textAlign: "center" }}>{tab.title}</Text>,
-      tabBarIcon: ({ color, focused }) => <View style={{ width: desktop ? 24 : 42, height: 30, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: !desktop && focused ? colors.primarySoft : "transparent" }}>
+      tabBarLabel: ({ color }) => <Text style={{ color, fontSize: width < 360 ? 11 : 12, lineHeight: 16, fontWeight: "600", textAlign: "center" }}>{tab.title}</Text>,
+      tabBarIcon: ({ color, focused }) => <View style={{ width: 42, height: 30, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: focused ? colors.primarySoft : "transparent" }}>
         <AppIcon name={tab.icon} color={color ?? colors.primary} />
       </View>,
     }} />)}
