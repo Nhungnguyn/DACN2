@@ -38,3 +38,9 @@ test('quota, timeout and missing files give guidance without encouraging repeate
   assert.match(friendlyError('Request timeout'),/kết quả đã lưu/);
   assert.match(friendlyError('File PDF không còn trong bộ lưu trữ.'),/lịch sử cũ vẫn được giữ/);
 });
+
+test('friendly quota guidance preserves the Quiz request id for backend log correlation',()=>{
+  const error=friendlyError('Gemini đang giới hạn quota. Chưa tạo câu hỏi. Mã kiểm tra 0123456789abcdef0123456789abcdef.');
+  assert.match(error,/không bấm gửi lại/);
+  assert.match(error,/Mã kiểm tra 0123456789abcdef0123456789abcdef/);
+});

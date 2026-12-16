@@ -63,6 +63,33 @@ def test_generated_quiz_exact_count_four_options_and_valid_source(learning_clien
     assert db.scalar(select(Quiz.id)) is None
 
 
+def test_mock_generated_quiz_can_be_saved_graded_and_reopened(learning_client,monkeypatch):
+    client,db,_,document,*_=learning_client
+    def generate(messages):
+        source=json.loads(messages[1]["content"])["sources"][0]["id"]
+        return json.dumps({"questions":[{"prompt":f"Question {i}?","options":["A","B","C","D"],
+            "correct_index":0,"explanation":f"Explanation {i}","chunk_id":source} for i in range(5)]})
+    monkeypatch.setattr(quizzes,"complete_chat",generate)
+    suggested=client.post(f"/documents/{document.id}/quiz-suggestions",json={"page_start":1,"page_end":1,"count":5})
+    assert suggested.status_code==200,suggested.text
+    assert db.scalar(select(Quiz.id)) is None
+    created=client.post("/quizzes",json={"document_id":str(document.id),"title":"Mock generated quiz",
+        "questions":suggested.json()["questions"]})
+    assert created.status_code==201,created.text
+    exam=client.get(f"/quizzes/{created.json()['id']}").json()
+    assert len(exam["questions"])==5
+    assert all("correct_index" not in question and "explanation" not in question for question in exam["questions"])
+    answers={question["id"]:0 for question in exam["questions"]}
+    submission={"request_id":exam["submission_id"],"revision":exam["revision"],"answers":answers}
+    result=client.post(f"/quizzes/{created.json()['id']}/submissions",json=submission)
+    assert result.status_code==200 and result.json()["score"]==5
+    reopened=client.get(f"/quiz-results/{result.json()['id']}")
+    assert reopened.status_code==200
+    assert reopened.json()["snapshot_available"] is True
+    assert {question["explanation"] for question in reopened.json()["questions"]}=={f"Explanation {i}" for i in range(5)}
+    assert len(client.get(f"/quiz-results?quiz_id={created.json()['id']}").json())==1
+
+
 @pytest.mark.parametrize("problem",["short","options","duplicate","index","source","json"])
 def test_invalid_ai_quiz_never_becomes_saved_quiz(learning_client,monkeypatch,problem):
     client,db,_,document,*_=learning_client

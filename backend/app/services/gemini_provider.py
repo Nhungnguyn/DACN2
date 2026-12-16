@@ -1,4 +1,5 @@
 """Gemini Developer API only. No client/network at import; no automatic retries."""
+import json
 import math
 from contextlib import contextmanager
 
@@ -10,11 +11,27 @@ from app.core.config import settings
 from app.services.ai_provider import AIProviderError, require_ai_enabled
 
 
+def http_error(status: int) -> AIProviderError:
+    if status == 429:
+        return AIProviderError('Gemini đang giới hạn lượt gọi hoặc quota của dự án. Hãy kiểm tra hạn mức.',
+                               status_code=429, kind='upstream_rate_limit', upstream_status=status)
+    if status in (400, 404):
+        return AIProviderError('Gemini từ chối cấu hình yêu cầu hoặc không tìm thấy model. Hãy liên hệ người quản lý.',
+                               status_code=502, kind='upstream_request', upstream_status=status)
+    if status in (401, 403):
+        return AIProviderError('Gemini từ chối quyền truy cập. Hãy liên hệ người quản lý để kiểm tra quyền của dự án.',
+                               status_code=502, kind='upstream_access', upstream_status=status)
+    if 500 <= status <= 599:
+        return AIProviderError('Dịch vụ Gemini tạm thời không khả dụng.',
+                               status_code=503, kind='upstream_unavailable', upstream_status=status)
+    return AIProviderError('Gemini từ chối yêu cầu.', status_code=502, kind='upstream_http', upstream_status=status)
+
+
 @contextmanager
 def client():
     require_ai_enabled()
     if not settings.gemini_api_key or not settings.gemini_api_key.strip():
-        raise AIProviderError('Chưa cấu hình GEMINI_API_KEY trên backend.')
+        raise AIProviderError('Chưa cấu hình dịch vụ Gemini.', kind='configuration')
     try:
         # Explicit API key and vertexai=False prevent ambient cloud credentials
         # from selecting Vertex AI or a different key. No fallback to OpenAI.
@@ -23,18 +40,20 @@ def client():
                 retry_options=types.HttpRetryOptions(attempts=1))) as instance:
             yield instance
     except errors.APIError as error:
-        code = error.code
-        status = 429 if code == 429 else 503
-        message = ('Gemini đã vượt quota hoặc giới hạn Free Tier; thử lại sau, không tự đổi sang dịch vụ trả phí.'
-                   if code == 429 else 'Gemini từ chối yêu cầu hoặc tạm không khả dụng; kiểm tra key, model và quyền trên backend.')
-        raise AIProviderError(message, status_code=status) from None
+        raise http_error(error.code) from None
+    except httpx.HTTPStatusError as error:
+        raise http_error(error.response.status_code) from None
     except (httpx.TimeoutException, TimeoutError):
-        raise AIProviderError('Gemini phản hồi quá thời gian chờ.', status_code=504) from None
-    except (httpx.HTTPError, OSError, ValueError):
-        raise AIProviderError('Không thể kết nối hoặc cấu hình Gemini không hợp lệ.') from None
+        raise AIProviderError('Gemini phản hồi quá thời gian chờ.', status_code=504, kind='timeout') from None
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise AIProviderError('Gemini trả về phản hồi không đọc được.', kind='provider_response') from None
+    except (httpx.HTTPError, OSError):
+        raise AIProviderError('Không thể kết nối với Gemini.', kind='network') from None
+    except ValueError:
+        raise AIProviderError('Cấu hình hoặc phản hồi Gemini không hợp lệ.', kind='sdk_validation') from None
 
 
-def complete(messages, *, max_output_tokens: int = 8192):
+def complete(messages, *, max_output_tokens: int = 8192, record_usage=None, response_schema=None):
     if isinstance(max_output_tokens, bool) or not isinstance(max_output_tokens, int) or not 1 <= max_output_tokens <= 8192:
         raise AIProviderError('Giới hạn đầu ra Gemini không hợp lệ.')
     system = []
@@ -51,18 +70,29 @@ def complete(messages, *, max_output_tokens: int = 8192):
         raise AIProviderError('Chưa có nội dung cho Gemini.')
     if contents[-1].role != 'user':
         raise AIProviderError('Yêu cầu Gemini phải kết thúc bằng tin nhắn người dùng, không dùng model prefill.')
+    schema_options = {"response_json_schema": response_schema} if response_schema is not None else {}
     with client() as instance:
         response = instance.models.generate_content(model=settings.gemini_chat_model, contents=contents,
             config=types.GenerateContentConfig(system_instruction='\n'.join(system) or None,
-                response_mime_type='application/json', max_output_tokens=max_output_tokens))
+                response_mime_type='application/json', max_output_tokens=max_output_tokens, **schema_options))
     # Do not persist truncated/blocked output, even if a partial JSON looks valid.
     candidates = response.candidates or []
+    if record_usage is not None:
+        metadata = response.usage_metadata
+        finish = candidates[0].finish_reason if candidates else None
+        record_usage({"prompt_tokens": metadata.prompt_token_count if metadata else None,
+                      "answer_tokens": metadata.candidates_token_count if metadata else None,
+                      "thinking_tokens": metadata.thoughts_token_count if metadata else None,
+                      "total_tokens": metadata.total_token_count if metadata else None,
+                      "finish_reason": getattr(finish, "value", None)})
+    if candidates and candidates[0].finish_reason == types.FinishReason.MAX_TOKENS:
+        raise AIProviderError('Gemini chạm giới hạn đầu ra và dừng giữa chừng.', kind='output_limit')
     if not candidates or candidates[0].finish_reason != types.FinishReason.STOP:
-        raise AIProviderError('Gemini chưa hoàn tất hoặc đã chặn nội dung; không lưu kết quả một phần.')
+        raise AIProviderError('Gemini chưa hoàn tất hoặc đã chặn nội dung; không lưu kết quả một phần.', kind='provider_response')
     content = candidates[0].content
     text = ''.join(part.text for part in (content.parts if content and content.parts else []) if part.text and not part.thought)
     if not text.strip() or len(text) > 100000:
-        raise AIProviderError('Gemini trả về nội dung không hợp lệ.')
+        raise AIProviderError('Gemini trả về nội dung không hợp lệ.', kind='provider_response')
     return text
 
 

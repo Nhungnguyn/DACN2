@@ -120,12 +120,15 @@ class BudgetTransport(httpx.BaseTransport):
             self.budget.halt('network_failure')
             raise
         if not 200 <= response.status_code < 300:
-            self.budget.halt('provider_http_error')
+            self.record_provider_error(response.status_code)
         response.stream = BudgetStream(response.stream, self.budget)
         return response
 
     def reserve(self, request, kind):
         self.budget.reserve(kind)
+
+    def record_provider_error(self, status_code):
+        self.budget.halt(f'provider_http_{status_code}')
 
     def close(self):
         self.inner.close()

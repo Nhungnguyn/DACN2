@@ -69,8 +69,10 @@ def test_parallel_clicks_and_process_instances_share_one_atomic_budget(tmp_path)
     assert budgets[0].status()['used']['embedding'] == 2
 
 
-@pytest.mark.parametrize('failure', ['http429','timeout','body'])
-def test_provider_failure_consumes_slot_and_latches_stop_without_retry(tmp_path, failure):
+@pytest.mark.parametrize(('failure','provider_status'), [
+    ('http429',429),('http503',503),('timeout',None),('body',None),
+])
+def test_provider_failure_consumes_slot_and_latches_stop_without_retry(tmp_path, failure, provider_status):
     budget = guard.Budget(tmp_path / 'budget.sqlite', 'profile')
     sent = []
     class BrokenBody(httpx.SyncByteStream):
@@ -83,10 +85,10 @@ def test_provider_failure_consumes_slot_and_latches_stop_without_retry(tmp_path,
             raise httpx.ConnectTimeout('mock timeout')
         if failure == 'body':
             return httpx.Response(200, stream=BrokenBody())
-        return httpx.Response(429)
+        return httpx.Response(provider_status)
     with httpx.Client(transport=guard.BudgetTransport(budget, httpx.MockTransport(respond))) as client:
-        if failure == 'http429':
-            assert client.send(request()).status_code == 429
+        if provider_status is not None:
+            assert client.send(request()).status_code == provider_status
         else:
             with pytest.raises(httpx.TimeoutException):
                 client.send(request())
@@ -95,6 +97,8 @@ def test_provider_failure_consumes_slot_and_latches_stop_without_retry(tmp_path,
     assert sent == [1]
     assert budget.status()['used'] == {'embedding': 1, 'chat': 0}
     assert budget.status()['halted']
+    if provider_status is not None:
+        assert budget.status()['reason'] == f'provider_http_{provider_status}'
 
 
 @pytest.mark.parametrize('kwargs', [{'host':'example.com'}, {'model':'unapproved-model'}])

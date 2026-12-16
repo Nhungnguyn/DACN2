@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 
 from app.core import database
 from app.core.config import settings
+from app.api.dependencies import get_db
+from app.main import create_app
 from app.services import ai_provider, document_summary, quiz_learning, rag_chat
 from app.services.ai_provider import AIProviderError
 from app.services.embeddings import embed_texts
@@ -44,6 +46,46 @@ def test_ledger_is_atomic_persistent_and_cannot_reinitialize(tmp_path, monkeypat
         DemoLedger(path, "approved", initialize=True)
     with pytest.raises(ValueError):
         DemoLedger(path, "different-scope")
+
+
+def test_defense_ledger_keeps_operation_budgets_after_reopen(tmp_path):
+    limits = {"chat": 4, "embedding": 2}
+    operations = {"ask": {"chat": 2, "embedding": 2}, "suggest": {"chat": 1}, "advance": {"chat": 1}}
+    path = tmp_path / "defense.sqlite3"
+    ledger = DemoLedger(path, "approved", initialize=True, limits=limits, operation_limits=operations)
+    permit = ACTIVE_OPERATION.set(DemoOperation("suggest"))
+    try:
+        ledger.reserve("chat", 100)
+        with pytest.raises(AIProviderError, match="thao tác"):
+            ledger.reserve("chat", 100)
+    finally:
+        ACTIVE_OPERATION.reset(permit)
+    ledger = DemoLedger(path, "approved", limits=limits, operation_limits=operations)
+    assert ledger.status()["remaining"] == {"chat": 3, "embedding": 2}
+    assert ledger.status()["operation_remaining"] == {"ask": {"chat": 2, "embedding": 2}, "suggest": {"chat": 0}, "advance": {"chat": 1}}
+
+
+def test_quiz_pilot_ledger_allows_one_suggestion_and_no_embeddings(tmp_path):
+    limits = {"chat": 1, "embedding": 0}
+    operations = {"suggest": {"chat": 1}}
+    ledger = DemoLedger(tmp_path / "quiz-pilot.sqlite3", "approved quiz", initialize=True,
+                        limits=limits, operation_limits=operations)
+    assert ledger.status()["remaining"] == limits
+    assert ledger.status()["operation_remaining"] == operations
+
+    permit = ACTIVE_OPERATION.set(DemoOperation("suggest"))
+    try:
+        ledger.reserve("chat", 100)
+        with pytest.raises(AIProviderError, match="ngân sách"):
+            ledger.reserve("chat", 100)
+    finally:
+        ACTIVE_OPERATION.reset(permit)
+
+    with pytest.raises(AIProviderError, match="ngân sách"):
+        ledger.reserve("embedding", 100)
+    status = ledger.status()
+    assert status["remaining"] == {"chat": 0, "embedding": 0}
+    assert status["operation_remaining"] == {"suggest": {"chat": 0}}
 
 
 def test_wire_and_rate_limits_and_provider_quota_stop_without_retry(tmp_path):
@@ -184,3 +226,37 @@ def test_demo_api_scope_citations_summary_and_quiz_via_sdk_mock(tmp_path, monkey
                 assert all(q["source_page"] == 1 and len(q["options"]) == 4 for q in quiz.json()["questions"])
             assert len(wire) == 10
             assert ledger.status()["remaining"] == {"chat": LIMITS["chat"] - 6, "embedding": LIMITS["embedding"] - 4}
+
+
+def test_quiz_pilot_rejects_other_ai_operations_and_unapproved_range(tmp_path):
+    with local_test_app(tmp_path) as setup_app:
+        with TestClient(setup_app) as setup_client:
+            approved = register(setup_client, "quiz-pilot")
+            setup_client.headers["Authorization"] = "Bearer " + approved["access_token"]
+            subject = setup_client.post("/subjects", json={"name": "Quiz pilot fixture"}).json()["id"]
+            document = setup_client.post(
+                f"/subjects/{subject}/documents",
+                files={"file": ("fixture.pdf", pdf_bytes("Only for a rejected scope test."), "application/pdf")},
+            ).json()["id"]
+            with Session(database.engine) as db:
+                scope, _ = DemoScope.inspect(db, UUID(approved["user"]["id"]), UUID(document), tmp_path)
+        limits = {"chat": 1, "embedding": 0}
+        operations = {"suggest": {"chat": 1}}
+        ledger = DemoLedger(tmp_path / "quiz-pilot.sqlite3", "approved quiz", initialize=True,
+                            limits=limits, operation_limits=operations)
+        app = create_app()
+        app.dependency_overrides[get_db] = setup_app.dependency_overrides[get_db]
+        install_demo_routes(app, database.engine, scope, ledger, quiz_pilot=True)
+        with TestClient(app) as client:
+            client.headers["Authorization"] = "Bearer " + approved["access_token"]
+            assert client.post(
+                f"/documents/{document}/quiz-suggestions",
+                json={"page_start": 17, "page_end": 19, "count": 5},
+            ).status_code == 403
+            assert client.post(
+                f"/documents/{document}/quiz-suggestions",
+                json={"page_start": 18, "page_end": 19, "count": 10},
+            ).status_code == 403
+            assert client.post("/chat/ask", json={"document_id": document, "question": "Not approved"}).status_code == 403
+            assert client.post(f"/documents/{document}/index").status_code == 403
+        assert ledger.status()["remaining"] == limits

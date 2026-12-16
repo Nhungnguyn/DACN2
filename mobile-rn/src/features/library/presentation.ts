@@ -11,11 +11,13 @@ export function documentState(document: Pick<StudyDocument, "status" | "chunk_co
 }
 
 export function friendlyError(message: string) {
-  if (/quota|RESOURCE_EXHAUSTED|ngân sách|vượt.*giới hạn.*AI/i.test(message)) return "Đã chạm giới hạn lượt AI. Hãy kiểm tra quota hoặc ngân sách thử nghiệm; không bấm gửi lại liên tục.";
-  if (/timeout|timed out|quá thời gian/i.test(message)) return "Yêu cầu quá thời gian chờ. Hãy kiểm tra kết quả đã lưu trước khi thực hiện lại để tránh dùng thêm lượt AI.";
-  if (/File PDF.*(?:không còn|thiếu)|thiếu file lưu trữ/i.test(message)) return "Không tìm thấy file PDF trong bộ lưu trữ hiện tại. Hãy tải một PDF mới vào đúng môi trường; tài liệu và lịch sử cũ vẫn được giữ.";
-  if (/FastAPI|EXPO_PUBLIC_/i.test(message)) return "Không thể kết nối. Hãy kiểm tra mạng rồi thử lại.";
-  return /migration|schema|database|sqlalchemy|traceback/i.test(message)
-    ? "Chưa thể tải nội dung lúc này. Bạn hãy thử lại sau." : message;
+  let friendly = message;
+  if (/quota|RESOURCE_EXHAUSTED|ngân sách|vượt.*giới hạn.*AI/i.test(message)) friendly = "Đã chạm giới hạn lượt AI. Hãy kiểm tra quota hoặc ngân sách thử nghiệm; không bấm gửi lại liên tục.";
+  else if (/timeout|timed out|quá thời gian/i.test(message)) friendly = "Yêu cầu quá thời gian chờ. Hãy kiểm tra kết quả đã lưu trước khi thực hiện lại để tránh dùng thêm lượt AI.";
+  else if (/File PDF.*(?:không còn|thiếu)|thiếu file lưu trữ/i.test(message)) friendly = "Không tìm thấy file PDF trong bộ lưu trữ hiện tại. Hãy tải một PDF mới vào đúng môi trường; tài liệu và lịch sử cũ vẫn được giữ.";
+  else if (/FastAPI|EXPO_PUBLIC_/i.test(message)) friendly = "Không thể kết nối. Hãy kiểm tra mạng rồi thử lại.";
+  else if (/migration|schema|database|sqlalchemy|traceback/i.test(message)) friendly = "Chưa thể tải nội dung lúc này. Bạn hãy thử lại sau.";
+  const requestId = message.match(/Mã kiểm tra ([a-f0-9]{32})/i)?.[1];
+  return requestId && friendly !== message ? `${friendly} Mã kiểm tra ${requestId}.` : friendly;
 }
 

@@ -114,7 +114,18 @@ class DemoPermission:
     subject: RetrievalScope | None = None
 
 
-def install_demo_routes(app, engine, scope, ledger):
+def install_demo_routes(app, engine, scope, ledger, *, defense_smoke=False, quiz_pilot=False):
+    if quiz_pilot and (scope is None or ledger.operation_limits is None):
+        raise ValueError("Quiz pilot requires one approved document and an operation-scoped ledger.")
+    if defense_smoke:
+        def defense_status(user):
+            if user.id != scope.owner:
+                return "Tài khoản này chưa được duyệt gọi Gemini trong phiên bảo vệ."
+            if ledger.status()["halted"]:
+                return "Phiên Gemini đã dừng sau lỗi nhà cung cấp. Có thể mở lại kết quả đã lưu."
+            return None
+
+        app.state.defense_gemini_status = defense_status
     jobs = {}
     job_lock = Lock()
     app.state.automatic_indexing = True
@@ -206,6 +217,10 @@ def install_demo_routes(app, engine, scope, ledger):
             user = get_current_user(credentials, db)
             if scope is not None and user.id != scope.owner:
                 raise HTTPException(403, "Tài khoản chưa được phép sử dụng Gemini DEMO.")
+            if quiz_pilot and operation != "suggest":
+                raise HTTPException(403, "Phiên DEMO này chỉ cho phép tạo một đề xuất Quiz.")
+            if quiz_pilot and (payload.count, payload.page_start, payload.page_end) != (5, 18, 19):
+                raise HTTPException(403, "Quiz pilot chỉ cho phép 5 câu lấy từ trang PDF 18–19.")
             if operation == "ask":
                 selected = None
                 if payload.conversation_id:
@@ -227,6 +242,12 @@ def install_demo_routes(app, engine, scope, ledger):
             if operation == "advance":
                 _, state = document_summary.load(db, user.id, identifier)
                 identifier = UUID(state["document_id"])
+                if defense_smoke and ((state["page_start"], state["page_end"]) != (17, 19) or state["maximum_calls"] != 1):
+                    raise HTTPException(403, "Phiên bảo vệ chỉ duyệt tóm tắt một lượt cho trang PDF 17–19.")
+            if defense_smoke and operation == "suggest" and (payload.count, payload.page_start, payload.page_end) != (5, 17, 19):
+                raise HTTPException(403, "Phiên bảo vệ chỉ duyệt một bộ 5 câu từ trang PDF 17–19.")
+            if defense_smoke and operation == "index":
+                raise HTTPException(403, "Phiên bảo vệ dùng các embedding đã lưu.")
             indexing = get_indexing(db, user.id, identifier)
             chunks = indexing.scope.verify(db, user, identifier)
             checkpoint = None
@@ -269,6 +290,9 @@ def install_demo_routes(app, engine, scope, ledger):
                 return await call_next(request)
             budget = permission.budget
             remaining = await to_thread.run_sync(budget.status)
+            if defense_smoke and any(remaining.get("operation_remaining", {}).get(operation, {}).get(kind, 0) <= 0
+                                     for kind in PROVIDER_OPERATIONS[operation]):
+                raise HTTPException(429, "Thao tác đã hết lượt trong phiên bảo vệ.")
             if remaining["halted"] or any(remaining["remaining"][kind] <= 0 for kind in PROVIDER_OPERATIONS[operation]):
                 raise HTTPException(429, "Gemini DEMO đã hết ngân sách hoặc đã dừng. Kiểm tra trạng thái, không bấm gửi lại.")
             parts = [route, payload.model_dump(mode="json") if payload else None, permission.checkpoint]

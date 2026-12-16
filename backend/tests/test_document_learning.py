@@ -1,5 +1,7 @@
 from datetime import datetime,timezone
 import json
+import logging
+import re
 from pathlib import Path
 from uuid import UUID,uuid4
 
@@ -182,6 +184,24 @@ def test_ai_quiz_validates_source_and_does_not_auto_save(learning_client,monkeyp
     assert long.status_code==200 and long.json()["source_sampled"] is True
     monkeypatch.setattr(quizzes,"complete_chat",lambda *_:json.dumps({"questions":[{"prompt":"Bad","options":["A","B"],"correct_index":0,"explanation":"Fake","chunk_id":str(uuid4())}]}))
     assert client.post(f"/documents/{document.id}/quiz-suggestions",json={"page_start":1,"page_end":1}).status_code==502
+
+
+def test_quiz_provider_failure_logs_safe_correlation_metadata(learning_client,monkeypatch,caplog):
+    client,db,_,document,*_=learning_client
+    from app.services.gemini_provider import http_error
+    def fail(_messages):
+        raise http_error(429)
+    monkeypatch.setattr(quizzes,"complete_chat",fail)
+    with caplog.at_level(logging.WARNING,logger=quizzes.logger.name):
+        response=client.post(f"/documents/{document.id}/quiz-suggestions",json={"page_start":1,"page_end":1,"count":5})
+    assert response.status_code==429
+    match=re.search(r"Mã kiểm tra ([a-f0-9]{32})",response.json()["detail"])
+    assert match
+    assert f"request_id={match.group(1)}" in caplog.text
+    assert "stage=provider" in caplog.text and "kind=upstream_rate_limit" in caplog.text
+    assert "status=429" in caplog.text and "upstream_status=429" in caplog.text and "elapsed_ms=" in caplog.text
+    assert "Content page 1." not in caplog.text
+    assert db.scalars(select(Quiz)).all()==[]
 
 
 def test_new_quiz_results_feed_snapshot_statistics_even_after_question_edits(learning_client):

@@ -35,6 +35,8 @@ def gemini(monkeypatch):
         {'text': '{"answer":"Nội dung tiếng Việt","citations":[]}'}], 'role': 'model'}}]}, 'status': 200}
     def handler(request):
         calls.append((request.url.path, json.loads(request.content)))
+        if reply.get('exception') is not None:
+            raise reply['exception']
         return httpx.Response(reply['status'], json=reply['body'])
     def factory(**kwargs):
         options_seen.append(kwargs)
@@ -104,9 +106,30 @@ def test_sdk_errors_are_sanitized_and_never_retried_or_fallback_to_openai(gemini
     reply.update(status=status, body={'error':{'code':status,'message':'private-provider-detail-unit-test-only-key','status':'RESOURCE_EXHAUSTED'}})
     with pytest.raises(AIProviderError) as raised:
         ai_provider.complete_chat([{'role':'user','content':'test'}])
-    assert raised.value.status_code == (429 if status == 429 else 503)
+    expected_status = 429 if status == 429 else 502 if status in (400,401,403,404) else 503
+    expected_kind = ('upstream_rate_limit' if status == 429 else
+                     'upstream_request' if status in (400,404) else
+                     'upstream_access' if status in (401,403) else 'upstream_unavailable')
+    assert raised.value.status_code == expected_status
+    assert raised.value.upstream_status == status
+    assert raised.value.kind == expected_kind
     assert 'private-provider' not in str(raised.value) and 'unit-test-only-key' not in str(raised.value)
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(('exception','expected_status','expected_kind'), [
+    (httpx.ReadTimeout('test timeout'),504,'timeout'),
+    (httpx.ConnectError('test network failure'),503,'network'),
+])
+def test_sdk_timeout_and_network_errors_are_classified_without_retry(gemini,exception,expected_status,expected_kind):
+    reply,calls,_=gemini
+    reply['exception']=exception
+    with pytest.raises(AIProviderError) as raised:
+        ai_provider.complete_chat([{'role':'user','content':'test'}])
+    assert raised.value.status_code==expected_status
+    assert raised.value.kind==expected_kind
+    assert raised.value.upstream_status is None
+    assert len(calls)==1
 
 
 @pytest.mark.parametrize('body', [

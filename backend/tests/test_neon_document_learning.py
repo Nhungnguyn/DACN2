@@ -7,7 +7,7 @@ import pytest
 from test_neon_auth_integration import neon_client  # noqa: F401
 from test_neon_library import library_client,pdf_bytes,subject  # noqa: F401
 from app.core.config import settings
-from app.services import ai_provider,document_summary
+from app.services import ai_provider,document_summary,quiz_learning
 
 pytestmark=pytest.mark.skipif(os.getenv("STUDYAI_RUN_NEON_AUTH")!="1",reason="Opt-in isolated PostgreSQL document learning test")
 
@@ -37,6 +37,39 @@ def test_postgres_quiz_create_submit_snapshot_and_ownership(library_client,monke
     client.headers["Authorization"]=f"Bearer {other.json()['access_token']}"
     assert client.get(f"/quizzes/{created.json()['id']}").status_code==404
     assert client.get(f"/quiz-results/{result.json()['id']}").status_code==404
+
+
+def test_postgres_mock_quiz_suggestions_can_be_saved_and_reopened(library_client,monkeypatch):
+    import json
+    client,db,root,owner_id=library_client
+    monkeypatch.setattr(settings,"ai_enabled",True)
+    monkeypatch.setattr(ai_provider,"urlopen",lambda *_,**__:pytest.fail("No real AI network"))
+    sid=subject(client)["id"]
+    upload=client.post(f"/subjects/{sid}/documents",files={"file":("quiz-source.pdf",pdf_bytes(),"application/pdf")})
+    assert upload.status_code==201
+    chunks=client.get(f"/documents/{upload.json()['id']}/chunks").json()
+    def completion(messages):
+        source=json.loads(messages[1]["content"])["sources"][0]["id"]
+        return json.dumps({"questions":[{"prompt":f"PostgreSQL mock question {index}?","options":["A","B","C","D"],
+            "correct_index":0,"explanation":f"Verified fixture explanation {index}","chunk_id":source}
+            for index in range(5)]})
+    monkeypatch.setattr(quiz_learning,"complete_chat",completion)
+    suggested=client.post(f"/documents/{upload.json()['id']}/quiz-suggestions",json={"page_start":1,"page_end":1,"count":5})
+    assert suggested.status_code==200,suggested.text
+    assert suggested.json()["questions"][0]["source_page"]==chunks[0]["page_start"]
+    assert client.get(f"/quizzes?document_id={upload.json()['id']}").json()==[]
+    created=client.post("/quizzes",json={"document_id":upload.json()["id"],"title":"Mock PostgreSQL quiz",
+        "questions":suggested.json()["questions"]})
+    assert created.status_code==201,created.text
+    exam=client.get(f"/quizzes/{created.json()['id']}").json()
+    answers={question["id"]:0 for question in exam["questions"]}
+    result=client.post(f"/quizzes/{created.json()['id']}/submissions",json={"request_id":exam["submission_id"],
+        "revision":exam["revision"],"answers":answers})
+    assert result.status_code==200 and result.json()["score"]==5
+    reopened=client.get(f"/quiz-results/{result.json()['id']}")
+    assert reopened.status_code==200 and reopened.json()["snapshot_available"] is True
+    assert {question["explanation"] for question in reopened.json()["questions"]}=={
+        f"Verified fixture explanation {index}" for index in range(5)}
 
 
 def test_postgres_summary_full_text_with_mock_ai_and_persistent_artifact(library_client,monkeypatch):
