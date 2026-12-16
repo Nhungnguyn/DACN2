@@ -6,10 +6,11 @@ import { colors, layout } from "../../theme";
 const tabs: { name: string; title: string; icon: IconName }[] = [
   { name: "index", title: "Trang chủ", icon: "home" },
   { name: "study", title: "Lộ trình", icon: "route" },
-  { name: "review", title: "Học tập", icon: "cards" },
+  { name: "documents", title: "Tài liệu", icon: "book" },
+  { name: "review", title: "Ôn tập", icon: "cards" },
   { name: "personal", title: "Cá nhân", icon: "profile" },
 ];
-const shortcutScreens = ["subjects", "chat", "flashcards", "documents"];
+const shortcutScreens = ["subjects", "chat", "flashcards"];
 
 export default function TabsLayout() {
   const { width } = useWindowDimensions();

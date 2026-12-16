@@ -257,8 +257,17 @@ def project_update(db, user_id, identifier, payload, now, *, preview=False):
         from app.services import study_curriculum
 
         numbered = {int(task.resource_key.rsplit(":", 1)[-1]): task for task in tasks}
-        lessons = [study_curriculum.lesson_for_task(db, user_id, task.id) for _, task in sorted(numbered.items())]
-        edits = [LessonEdit(title=task.title, minutes=task.duration_minutes) for _, task in sorted(numbered.items())]
+        ordered_tasks = sorted(numbered.items())
+        lessons = [study_curriculum.lesson_for_task(db, user_id, task.id) for _, task in ordered_tasks]
+        goal_changed = previous_goal is None or (
+            previous_goal.target_score_tenths != payload.goal.target_score_tenths
+            or previous_goal.knowledge_level != payload.goal.knowledge_level
+        )
+        edits = [
+            LessonEdit(title=task.title, minutes=study_curriculum.default_lesson_minutes(lesson, payload.goal)
+                       if goal_changed else task.duration_minutes)
+            for (_, task), lesson in zip(ordered_tasks, lessons)
+        ]
         order = sorted(numbered, key=lambda number: -numbered[number].priority)
         _, assigned, _ = study_curriculum.schedule(db, user_id, plan.id, payload, lessons, edits, existing=tasks, order=order, now=now)
     else:
@@ -278,15 +287,17 @@ def update_plan(db,user_id,identifier,payload):
     plan, payload, previous_goal, tasks, assigned, generated = project_update(db, user_id, identifier, payload, now)
     if payload.preview_fingerprint:
         require_current_preview(payload, schedule_preview(payload, assigned, tasks, plan.version))
-    new_days = {item.key: day for item, day in assigned} if generated else {}
+    new_assignments = {item.key: (item, day) for item, day in assigned} if generated else {}
     for task in tasks:
         if task.status=="completed":
             continue
         if generated:
-            day = new_days[task.resource_key]
-            if day != task.scheduled_for:
-                append_event(db, task, to_status=task.status, new_date=day, reason="Dời lịch sau khi xác nhận mục tiêu mới.")
+            item, day = new_assignments[task.resource_key]
+            if day != task.scheduled_for or item.minutes != task.duration_minutes:
+                append_event(db, task, to_status=task.status, new_date=day,
+                             reason="Điều chỉnh thời lượng/lịch sau khi xác nhận mục tiêu mới.")
                 task.scheduled_for = day
+                task.duration_minutes = item.minutes
                 task.version += 1
         else:
             append_event(db,task,to_status=task.status,new_date=task.scheduled_for,reason="Lưu trữ nhiệm vụ cũ khi chỉnh kế hoạch; không xóa lịch sử.")

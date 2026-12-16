@@ -31,9 +31,8 @@ Owner = Annotated[User, Depends(feature_user)]
 
 @router.get("/status", response_model=FlashcardStatus)
 def status(user: Annotated[User, Depends(get_current_user)]):
-    ai_configured = bool(settings.ai_api_key and settings.ai_api_key.strip())
     return {"enabled":settings.flashcards_enabled,
-        "ai_suggestions_enabled":settings.flashcards_enabled and settings.flashcards_ai_enabled and settings.ai_enabled and ai_configured,
+        "ai_suggestions_enabled":settings.flashcards_enabled and settings.flashcards_ai_enabled and settings.ai_enabled and settings.ai_configured,
         "message":"Flashcard đã được bật trong cấu hình backend." if settings.flashcards_enabled else "Flashcard đang tắt, chờ duyệt và áp dụng migration mới. Các chức năng môn học/PDF vẫn dùng bình thường."}
 
 

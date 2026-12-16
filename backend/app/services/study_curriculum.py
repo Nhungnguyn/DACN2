@@ -232,6 +232,11 @@ def lesson_order(lessons, order):
     return order
 
 
+def default_lesson_minutes(lesson, goal):
+    minutes = {"foundation": 16, "developing": 12, "confident": 8}[goal.knowledge_level]
+    return minutes + (2 if goal.target_score_tenths >= 85 else 0) + (2 if lesson["kind"] == "core" else 0)
+
+
 def schedule(db, owner, identifier, payload, lessons, edits=None, *, existing=(), order=None, now=None):
     now = now or study_plans.clock()
     capacities, occupied, _ = study_plans.capacity_for(db, owner, payload, now, exclude_plan=identifier if existing else None)
@@ -242,9 +247,7 @@ def schedule(db, owner, identifier, payload, lessons, edits=None, *, existing=()
     assigned_days = {}
     for position, index in enumerate(lesson_order(lessons, order)):
         lesson = lessons[index - 1]
-        goal = payload.goal
-        default = {"foundation": 16, "developing": 12, "confident": 8}[goal.knowledge_level]
-        default += (2 if goal.target_score_tenths >= 85 else 0) + (2 if lesson["kind"] == "core" else 0)
+        default = default_lesson_minutes(lesson, payload.goal)
         edit = edits[index - 1] if edits else LessonEdit(title=lesson["title"], minutes=default)
         source = lesson["sources"][0]
         candidate = Candidate(f"gemini:{identifier.hex}:{index}", edit.title, "read_pdf", edit.minutes, 99-position,

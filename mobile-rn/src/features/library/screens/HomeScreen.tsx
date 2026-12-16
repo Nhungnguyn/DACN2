@@ -137,7 +137,6 @@ export default function HomeScreen() {
   const actions = <View style={styles.toolsSection}>
     <SectionHeading title="Tính năng nổi bật" />
     <View style={styles.shortcuts}>
-      <Shortcut label="Tạo lộ trình học tập" icon="target" onPress={() => router.push("/study/new")} />
       <Shortcut label="Gia sư AI" icon="chat" blue onPress={() => router.push("/(tabs)/chat")} />
       <Shortcut label="Bài kiểm tra" actionLabel={quizSource ? "Tạo đề từ PDF" : "Chọn PDF để tạo đề"} icon="file"
         onPress={() => quizSource ? openQuiz(quizSource) : setSelectingPdf(true)} />
@@ -227,9 +226,9 @@ export default function HomeScreen() {
       {welcomeCard}
       {createCard}
       {planCard}
+      {todayCard}
       {completedActions}
       {actions}
-      {todayCard}
       {reviewSection}
       {subjectsSection}
       {documentsSection}

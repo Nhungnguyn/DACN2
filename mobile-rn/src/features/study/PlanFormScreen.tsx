@@ -66,6 +66,9 @@ function Form({ initial, preselectedSubject, preselectedDocument, focusTopics }:
   const parsedExam = new Date(`${exam}T00:00:00Z`);
   const validExam = !!firstDay && !!lastDay && exam>=firstDay && exam<=lastDay
     && Number.isFinite(parsedExam.getTime()) && parsedExam.toISOString().slice(0,10)===exam;
+  const daysRemaining = validExam && today
+    ? Math.round((Date.parse(`${exam}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000)
+    : null;
   const validTargets = !!title.trim() && validExam
     && /^\d+$/.test(minutes) && Number(minutes) >= 1 && Number(minutes) <= 480 && !!zone.trim();
   const input: PlanInput | null = subjectId && documentIds.length > 0 && validTargets && (!withGoal || validScore)
@@ -145,6 +148,7 @@ function Form({ initial, preselectedSubject, preselectedDocument, focusTopics }:
       </View>}
       {subjectId ? <View style={ui.card}>
         <Text style={ui.cardTitle}>Tài liệu cần ôn · đã chọn {documentIds.length}</Text>
+        {withGoal?<Text style={ui.caption}>Phân tích bằng Gemini hiện hỗ trợ một PDF cho mỗi lộ trình.</Text>:null}
         <RemoteState loading={documents.loading} error={documents.error} onRetry={() => void documents.reload()} />
         {!documents.loading && !documents.error ? documents.data.filter(document => document.subject_id === subjectId).map(document =>
           <View key={document.id} style={{gap:4}}>
@@ -162,10 +166,12 @@ function Form({ initial, preselectedSubject, preselectedDocument, focusTopics }:
     {step === 1 ? <View style={ui.card}>
       <Field label="Tên kế hoạch" value={title} onChange={setTitle} maxLength={160} />
       <ExamDateField value={exam} onChange={setExam} disabled={false} firstDay={firstDay} lastDay={lastDay} />
+      {daysRemaining!==null?<Text accessibilityLiveRegion="polite" style={ui.caption}>Còn {daysRemaining} ngày đến kỳ thi.</Text>:null}
       {today?<View style={ui.row}>{[[1,"Ngày mai"],[3,"3 ngày nữa"],[7,"7 ngày nữa"]].map(([days,label])=>
         <Choice key={days} label={String(label)} active={exam===addDays(today,Number(days))}
           onPress={()=>setExam(addDays(today,Number(days)))}/>)}</View>:null}
       <Field label="Số phút có thể học mỗi ngày" value={minutes} onChange={setMinutes} maxLength={3} inputMode="numeric" />
+      {!initial?<Text style={ui.caption}>Mặc định 60 phút/ngày; bạn có thể chỉnh sửa.</Text>:null}
       <Field label="Múi giờ" value={zone} onChange={setZone} maxLength={64} />
       {withGoal ? <>
         <Field label="Điểm mục tiêu (thang 10)" value={score} onChange={setScore} maxLength={4} inputMode="decimal" />
@@ -190,7 +196,7 @@ function Form({ initial, preselectedSubject, preselectedDocument, focusTopics }:
       <View style={ui.card}>
         <Text style={ui.cardTitle}>{input.title}</Text>
         <Text style={ui.muted}>{initial?.subject_name ?? subjects.data.find(subject => subject.id === subjectId)?.name} · {input.document_ids.length} PDF</Text>
-        <Text style={ui.muted}>Thi ngày {formatStudyDate(input.exam_date)} · {input.daily_minutes} phút/ngày</Text>
+        <Text style={ui.muted}>Thi ngày {formatStudyDate(input.exam_date)} · {daysRemaining} ngày còn lại · {input.daily_minutes} phút/ngày</Text>
         {input.goal ? <Text style={ui.caption}>Mục tiêu {(input.goal.target_score_tenths / 10).toLocaleString("vi-VN")}/10 · {levels.find(([key]) => key === input.goal?.knowledge_level)?.[1]}</Text> : null}
       </View>
       {createWithAI ? <CurriculumPanel key={JSON.stringify(input)} input={input} /> : <>

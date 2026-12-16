@@ -104,6 +104,9 @@ function Loader(){
         pathname:"/study/tasks/[id]",params:{id:resumeTaskId},
       })}/>:null}
       <SectionHeading title="Kế hoạch học tập"/>
+      {outline.data?.topic_count?<Text style={ui.caption}>
+        {outline.data.topic_count} chủ đề trong lộ trình · {outline.data.lessons.length} bài học
+      </Text>:null}
       <RemoteState loading={outline.loading&&!outline.data} error={outline.error} onRetry={()=>void outline.reload()}/>
       {!!orderedTimeline.length?<View style={styles.timeline}>
         {orderedTimeline.slice(0,showAllLessons?orderedTimeline.length:4).map((lesson,index)=>{

@@ -45,7 +45,7 @@ async function captureResponsive(name){
   await send("Emulation.setDeviceMetricsOverride",{width:320,height:740,deviceScaleFactor:1,mobile:true});
   await until(()=>evaluate("innerWidth===320&&document.documentElement.scrollWidth<=innerWidth"),`${name} fits 320 px`);
   await shot(`${name}-320.png`);
-  for (const [width,height] of [[375,812],[430,932],[768,900],[1366,900],[1920,1080]]) {
+  for (const [width,height] of [[375,812],[430,932],[768,900],[1366,900],[1440,900],[1920,1080]]) {
     await send("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:width<600});
     await until(()=>evaluate(`innerWidth===${width}&&document.documentElement.scrollWidth<=innerWidth`),`${name} fits ${width} px`);
     await shot(`${name}-${width}.png`);
@@ -66,6 +66,8 @@ async function enterGoal(title,examDate,minutes="60"){
   await waitText("Thiết lập mục tiêu");
   await fill("Tên kế hoạch",title);
   await fill("Ngày thi (YYYY-MM-DD)",examDate);
+  await waitText("ngày đến kỳ thi");
+  await waitText("Mặc định 60 phút/ngày");
   await fill("Số phút có thể học mỗi ngày",minutes);
 }
 async function enterGeminiWizard(title,examDate){
@@ -185,7 +187,8 @@ try{
   await click("Tiếp tục học");await waitText("Mở trang 1");const ruleLesson=await evaluate("location.pathname");
   await navigate("/");await waitText("Tiếp tục học");await shot("home-lesson-today.png");await captureResponsive("home-active-plan");
   const text=await body();assert.ok(text.indexOf("Lộ trình đang học")<text.indexOf("Tính năng nổi bật"));
-  assert.equal(text.split("Tạo lộ trình học tập").length-1,1,"only the shortcut offers a new plan while one is active");
+  assert.ok(text.indexOf("Bài học hôm nay")<text.indexOf("Tính năng nổi bật"),"today's lesson must be prioritized over shortcuts");
+  assert.equal(text.split("Tạo lộ trình học tập").length-1,0,"an active plan must not promote creating another plan");
   await click("Tiếp tục học");await waitText("Mở trang 1");
   assert.equal(await evaluate("location.pathname"),ruleLesson,"Home and plan open the same saved lesson");
   await click("Hoàn thành bài học");await waitText("Đã lưu tiến độ tự đánh giá.");await navigate("/");await waitText("Đã hoàn thành lộ trình");
@@ -220,7 +223,7 @@ try{
   await until(()=>evaluate(`Array.from(document.querySelectorAll('[role=button],button')).some(button=>button.textContent.trim()==='Lưu lộ trình theo chủ đề'&&!button.matches(':disabled,[aria-disabled=true]'))`),"recalculated preview");
   await click("Lưu lộ trình theo chủ đề");await waitText("Lộ trình chủ đề E2E");await waitText("Bài giao dịch đã chỉnh E2E");
   const publishedCurriculum=await evaluate("location.pathname");await navigate(publishedCurriculum);
-  await waitText("Bài giao dịch đã chỉnh E2E");
+  await waitText("Bài giao dịch đã chỉnh E2E");await waitText("1 chủ đề trong lộ trình");
   await click("Tiếp tục học");await waitText("Mục tiêu bài học");await waitText("Tự kiểm tra sau bài học");
   const lessonTabs=await evaluate("[...document.querySelectorAll('[role=tab]')].map(tab=>tab.textContent.trim()).filter(label=>['Nội dung','Hỏi đáp AI','Quiz nhanh'].includes(label))");
   assert.deepEqual(lessonTabs,["Nội dung","Hỏi đáp AI","Quiz nhanh"]);
@@ -273,7 +276,11 @@ try{
   await click("Quiz nhanh");await waitText("Mở bài kiểm tra đã lưu");
   await click("Luyện từng câu");await waitText("Kiểm tra đáp án");
   assert.ok(!(await body()).includes("Đáp án đúng"));
-  await click("2. B");await click("Kiểm tra đáp án");await waitText("Câu này cần ôn lại");
+  const practiceNumber=await evaluate("Number(document.body.innerText.match(/MOCK AI question (\\d+)/)?.[1])");
+  assert.ok(Number.isInteger(practiceNumber)&&practiceNumber>0,"practice fixture question is visible");
+  const wrongIndex=practiceNumber%4;
+  await click(`${wrongIndex+1}. ${String.fromCharCode(65+wrongIndex)}`);
+  await click("Kiểm tra đáp án");await waitText("Câu này cần ôn lại");
   await waitText("Đáp án đúng");await shot("quiz-practice-feedback.png");
   await navigate("/review");await waitText("Theo bài học");await click("Theo bài học");await waitText("Kiểm tra chủ đề E2E");
   await waitText("Ôn bài này");await shot("review-lessons-real-api.png");

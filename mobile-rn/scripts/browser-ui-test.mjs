@@ -119,7 +119,7 @@ try{
   await waitText("Bắt đầu từ tài liệu của bạn");
   await until(()=>evaluate("!!document.querySelector('[data-testid=desktop-sidebar]')"),"desktop sidebar");
   await shot("home-empty-desktop.png");await viewport(390,844);
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('[role=tab]')].filter(e=>e.getClientRects().length).map(e=>e.textContent.trim())"),["Trang chủ","Lộ trình","Học tập","Cá nhân"]);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[role=tab]')].filter(e=>e.getClientRects().length).map(e=>e.textContent.trim())"),["Trang chủ","Lộ trình","Tài liệu","Ôn tập","Cá nhân"]);
   await shot("home-empty-mobile.png");
   await click("Gia sư AI");await waitText("Thêm PDF để bắt đầu hỏi đáp");
   await fill("Câu hỏi cho StudyAI","Bản nháp khi chưa có PDF");
@@ -202,7 +202,7 @@ try{
       const sidebar=document.querySelector('[data-testid="desktop-sidebar"]')?.getBoundingClientRect();
       if(!content)return false;
       if(${width}>=1024)return tabs.length===0&&!!sidebar&&sidebar.right<=content.left;
-      return tabs.length===4&&!sidebar&&tabs.every(tab=>tab.top===tabs[0].top)&&tabs[0].top>content.bottom&&tabs[0].bottom<=innerHeight;
+      return tabs.length===5&&!sidebar&&tabs.every(tab=>tab.top===tabs[0].top)&&tabs[0].top>content.bottom&&tabs[0].bottom<=innerHeight;
     })()`),`navigation position at ${width}px`);
     if(width>=1366)await shot(`home-sidebar-${width}.png`);
   }

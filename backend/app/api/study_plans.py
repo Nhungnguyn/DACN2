@@ -275,6 +275,8 @@ def outline(plan_id: UUID,user: Owner,db: Database):
     tasks.sort(key=lambda task: (-task.priority,task.id) if generated else (
         task.scheduled_for or date.max,-task.priority,task.id))
     lessons=[]
+    topics=set()
+    topic_refs=set()
     for task in tasks:
         chapter=None
         if task.resource_key.startswith("gemini:"):
@@ -284,7 +286,15 @@ def outline(plan_id: UUID,user: Owner,db: Database):
                 if error.status_code not in {404,409}:
                     raise
             else:
-                chapter=next(iter(content.get("topic_titles", [])),None)
+                raw_titles=content.get("topic_titles", [])
+                titles=[title.strip() for title in raw_titles
+                        if isinstance(title,str) and title.strip()] if isinstance(raw_titles,list) else []
+                topics.update(title.casefold() for title in titles)
+                raw_refs=content.get("topic_refs", [])
+                if isinstance(raw_refs,list):
+                    topic_refs.update(ref for ref in raw_refs
+                                      if isinstance(ref,int) and not isinstance(ref,bool) and ref>0)
+                chapter=titles[0] if titles else None
         lessons.append({"id":task.id,"title":task.title,"status":task.status,"chapter":chapter,
                         "duration_minutes":task.duration_minutes,"scheduled_for":task.scheduled_for})
     activity=dict(db.execute(select(StudySession.task_id,func.max(StudySession.created_at)).where(
@@ -297,7 +307,7 @@ def outline(plan_id: UUID,user: Owner,db: Database):
             or next((task for task in tasks if task.status!="completed"),None))
     return {"documents":[{"id":UUID(identifier),"title":documents[UUID(identifier)]}
                          for identifier in plan.document_ids if UUID(identifier) in documents],
-            "lessons":lessons,"last_activity_at":max(activity.values(),default=None),
+            "lessons":lessons,"topic_count":len(topic_refs or topics),"last_activity_at":max(activity.values(),default=None),
             "resume_task_id":resume.id if resume else None}
 
 

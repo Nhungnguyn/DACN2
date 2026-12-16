@@ -1,6 +1,7 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import json
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 import httpx
@@ -221,3 +222,99 @@ def test_curriculum_scope_preview_publish_lesson_persistence_and_owner(tmp_path,
     with local_test_app(tmp_path) as app, TestClient(app) as client:
         client.headers["Authorization"] = f"Bearer {owner}"
         assert client.get(lesson_path).json()["check_answer"] == "Đối chiếu giải thích với đoạn nguồn đã dẫn."
+
+
+def test_generated_plan_goal_update_recalculates_pending_lessons_and_preserves_completed(tmp_path, monkeypatch):
+    def register(client):
+        result = client.post("/auth/register", json={"email":f"{uuid4().hex}@example.com",
+            "display_name":"Curriculum goal TEST","password":"Study-plan-offline-test!"})
+        assert result.status_code == 201
+        return result.json()["access_token"]
+
+    from app.services import study_plans
+
+    fixed_now = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).replace(hour=12,minute=0,second=0,microsecond=0)
+    today = fixed_now.date()
+    monkeypatch.setattr(study_plans, "clock", lambda: fixed_now)
+    with local_test_app(tmp_path) as app, TestClient(app) as client:
+        client.headers["Authorization"] = f"Bearer {register(client)}"
+        subject = client.post("/subjects", json={"name":"Cơ sở dữ liệu"}).json()
+        upload = client.post(f"/subjects/{subject['id']}/documents",
+            files={"file":("keys.pdf",pdf_bytes("Primary keys identify rows."),"application/pdf")})
+        assert upload.status_code == 201
+        payload = {"title":"Lộ trình cá nhân hóa","subject_id":subject["id"],"document_ids":[upload.json()["id"]],
+            "exam_date":str(today+timedelta(days=5)),"daily_minutes":60,"timezone":"Asia/Ho_Chi_Minh",
+            "goal":{"target_score_tenths":90,"knowledge_level":"foundation"}}
+        app.state.curriculum_single = True
+        quote = client.post("/study/curricula/quote", json=payload)
+        assert quote.status_code == 200, quote.text
+
+        calls = []
+        def generate(messages, *, max_output_tokens):
+            data = json.loads(messages[-1]["content"])
+            calls.append(data)
+            assert data["goal"] == payload["goal"]
+            assert data["daily_minutes"] == 60 and data["days_until_exam"] == 5
+            source = data["sources"][0]
+            topic = topic_fixture(source | {"chunk_id":None}, "Primary keys")
+            lessons = [lesson_fixture(source, topic, title=f"Lesson {number}") for number in range(1,4)]
+            for lesson in lessons:
+                lesson["kind"] = "core"
+            topic.pop("objective")
+            topic["evidence"] = lessons[0]["evidence"]
+            return json.dumps({"topics":[topic],"lessons":lessons}, ensure_ascii=False)
+
+        app.state.curriculum_scope = quote.json()["scope_digest"]
+        app.state.curriculum_generate = generate
+        app.state.curriculum_call_limit = quote.json()["generation_calls"]
+        draft = client.post("/study/curricula", json=payload)
+        assert draft.status_code == 200, draft.text
+        draft_path = f"/study/curricula/{draft.json()['id']}"
+        analyzed = client.post(f"{draft_path}/advance", json={"expected_successful_calls":0})
+        assert analyzed.status_code == 200 and analyzed.json()["status"] == "completed", analyzed.text
+        assert len(calls) == 1
+        edits = {"lessons":[{"title":lesson["title"],"minutes":lesson["minutes"]}
+                            for lesson in analyzed.json()["lessons"]]}
+        published = client.post(f"{draft_path}/publish", json=edits)
+        assert published.status_code == 201, published.text
+        plan_id = published.json()["id"]
+        outline = client.get(f"/study/plans/{plan_id}/outline")
+        assert outline.status_code == 200 and outline.json()["topic_count"] == 1
+
+        tasks = client.get(f"/study/plans/{plan_id}/tasks").json()
+        schedule_only = payload | {"exam_date":str(today+timedelta(days=6)),"daily_minutes":30}
+        schedule_preview = client.post(f"/study/plans/{plan_id}/preview",
+            json=schedule_only | {"expected_version":published.json()["version"]})
+        assert schedule_preview.status_code == 200, schedule_preview.text
+        assert {item["minutes"] for item in schedule_preview.json()["proposed"]} == {20}
+        assert len({item["scheduled_for"] for item in schedule_preview.json()["proposed"]}) > 1
+
+        completed = tasks[0]
+        completed_date = completed["scheduled_for"]
+        progress = client.post(f"/study/tasks/{completed['id']}/progress", json={
+            "status":"completed","expected_version":completed["version"],
+            "request_id":f"goal_update_{uuid4().hex}",
+        })
+        assert progress.status_code == 200, progress.text
+
+        changed = payload | {"exam_date":str(today+timedelta(days=6)),"daily_minutes":30,
+            "goal":{"target_score_tenths":70,"knowledge_level":"confident"}}
+        expected_version = client.get(f"/study/plans/{plan_id}").json()["version"]
+        preview = client.post(f"/study/plans/{plan_id}/preview",
+            json=changed | {"expected_version":expected_version})
+        assert preview.status_code == 200, preview.text
+        proposed = preview.json()["proposed"]
+        assert preview.json()["completed_count"] == 1 and len(proposed) == 2
+        assert {item["minutes"] for item in proposed} == {10}
+        updated = client.patch(f"/study/plans/{plan_id}", json=changed | {
+            "expected_version":expected_version,"preview_fingerprint":preview.json()["fingerprint"],
+        })
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["exam_date"] == changed["exam_date"]
+        assert updated.json()["goal"] == changed["goal"]
+        final_tasks = client.get(f"/study/plans/{plan_id}/tasks").json()
+        final_completed = next(task for task in final_tasks if task["id"] == completed["id"])
+        pending = [task for task in final_tasks if task["status"] != "completed"]
+        assert final_completed["status"] == "completed" and final_completed["scheduled_for"] == completed_date
+        assert len(pending) == 2 and {task["duration_minutes"] for task in pending} == {10}
+        assert len(calls) == 1

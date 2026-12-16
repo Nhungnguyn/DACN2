@@ -265,6 +265,21 @@ def test_feature_gate_requires_login_and_disabled_feature_does_not_query_new_tab
         assert client.get("/flashcards/decks").status_code == 503
 
 
+def test_status_reports_gemini_configured_for_flashcard_suggestions(memory_client, monkeypatch):
+    client, *_ = memory_client
+    monkeypatch.setattr(settings, "ai_provider", "gemini")
+    monkeypatch.setattr(settings, "ai_enabled", True)
+    monkeypatch.setattr(settings, "gemini_api_key", "test-only-gemini-key")
+    monkeypatch.setattr(settings, "ai_api_key", None)
+    monkeypatch.setattr(settings, "flashcards_ai_enabled", True)
+
+    response = client.get("/flashcards/status")
+
+    assert response.status_code == 200
+    assert response.json()["enabled"] is True
+    assert response.json()["ai_suggestions_enabled"] is True
+
+
 def test_ai_proposals_are_disabled_without_authorization(memory_client,monkeypatch):
     client, _, subject, *_ = memory_client
     deck = make_deck(client,subject)

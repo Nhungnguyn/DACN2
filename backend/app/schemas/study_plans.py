@@ -127,6 +127,7 @@ class OutlineLesson(BaseModel):
 class PlanOutline(BaseModel):
     documents: list[OutlineDocument]
     lessons: list[OutlineLesson]
+    topic_count: int = 0
     last_activity_at: datetime | None
     resume_task_id: UUID | None
 
