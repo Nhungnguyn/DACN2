@@ -1,5 +1,6 @@
 import type { DocumentPickerAsset } from "expo-document-picker";
-import { request } from "./api";
+import { Platform } from "react-native";
+import { request, uploadLocalFile } from "./api";
 
 export type Subject = { id: string; name: string; description: string | null; color: string | null; document_count: number; created_at: string; updated_at: string };
 export type StudyDocument = { id: string; subject_id: string; title: string; mime_type: string; size_bytes: number; page_count: number | null; status: string; processing_error: string | null; chunk_count: number; embedded_chunk_count: number; created_at: string; updated_at: string };
@@ -27,9 +28,20 @@ export const libraryApi = {
   indexJob: (token: string, id: string) => request<IndexJob>(`/documents/${id}/index-job`, { method: "GET", accessToken: token }),
   overview: (token: string) => request<Overview>("/library/overview", { method: "GET", accessToken: token }),
   upload: (token: string, subjectId: string, asset: DocumentPickerAsset) => {
+    const path = `/subjects/${subjectId}/documents`;
+    if (Platform.OS !== "web") {
+      return uploadLocalFile<StudyDocument>(path, {
+        uri: asset.uri,
+        name: asset.name,
+        mimeType: asset.mimeType ?? "application/pdf",
+        accessToken: token,
+        timeoutMs: 90000,
+      });
+    }
+
     const form = new FormData();
     if (asset.file) form.append("file", asset.file, asset.name);
     else form.append("file", { uri: asset.uri, name: asset.name, type: asset.mimeType ?? "application/pdf" } as unknown as Blob);
-    return request<StudyDocument>(`/subjects/${subjectId}/documents`, { method: "POST", form, accessToken: token, timeoutMs: 90000 });
+    return request<StudyDocument>(path, { method: "POST", form, accessToken: token, timeoutMs: 90000 });
   },
 };

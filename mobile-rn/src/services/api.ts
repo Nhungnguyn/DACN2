@@ -106,6 +106,92 @@ export async function request<T>(
   return payload as T;
 }
 
+export async function uploadLocalFile<T>(
+  path: string,
+  options: {
+    uri: string;
+    name: string;
+    mimeType: string;
+    accessToken: string;
+    timeoutMs?: number;
+  },
+): Promise<T> {
+  if (!apiBaseUrl) {
+    throw new Error(
+      "Chưa cấu hình EXPO_PUBLIC_API_URL trong mobile-rn/.env.",
+    );
+  }
+
+  const { Directory, File, Paths, UploadType } = await import("expo-file-system");
+  const safeName =
+    options.name
+      .replace(/[\u0000-\u001f\\/:*?"<>|]/g, "_")
+      .slice(0, 255) || "document.pdf";
+  const uploadDirectory = new Directory(
+    Paths.cache,
+    `studyai-upload-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+  );
+  uploadDirectory.create({ intermediates: true });
+  const uploadFile = new File(uploadDirectory, safeName);
+
+  try {
+    await new File(options.uri).copy(uploadFile);
+
+    const controller = new AbortController();
+    const timeout = setTimeout(
+      () => controller.abort(),
+      options.timeoutMs ?? 90000,
+    );
+    let response: Awaited<ReturnType<typeof uploadFile.upload>>;
+    try {
+      response = await uploadFile.upload(`${apiBaseUrl}${path}`, {
+        httpMethod: "POST",
+        uploadType: UploadType.MULTIPART,
+        fieldName: "file",
+        mimeType: options.mimeType,
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${options.accessToken}`,
+        },
+        signal: controller.signal,
+      });
+    } catch {
+      throw new Error(
+        controller.signal.aborted
+          ? "Yêu cầu quá thời gian chờ. Vui lòng kiểm tra mạng và thử lại."
+          : "Không thể kết nối FastAPI. Hãy kiểm tra backend và EXPO_PUBLIC_API_URL.",
+      );
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    let payload: unknown = null;
+    try {
+      payload = JSON.parse(response.body);
+    } catch {
+      payload = null;
+    }
+
+    if (response.status < 200 || response.status >= 300) {
+      const detail =
+        typeof payload === "object" &&
+        payload !== null &&
+        "detail" in payload &&
+        typeof payload.detail === "string"
+          ? payload.detail
+          : "Yêu cầu không thành công. Vui lòng thử lại.";
+      throw new ApiError(detail, response.status);
+    }
+    if (payload === null) {
+      throw new Error("FastAPI trả dữ liệu không hợp lệ khi tải PDF.");
+    }
+    return payload as T;
+  } finally {
+    if (uploadFile.exists) uploadFile.delete();
+    if (uploadDirectory.exists) uploadDirectory.delete();
+  }
+}
+
 export const authApi = {
   register(input: {
     display_name: string;

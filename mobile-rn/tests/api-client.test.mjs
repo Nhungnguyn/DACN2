@@ -9,8 +9,11 @@ import ts from "typescript";
 let server;
 let request;
 let library;
+let uploadLocalFile;
 let seenAuthorization;
 let seenUrl;
+let nativeUploadRequest;
+let fixtureUrl;
 const samplePdf = Buffer.from("%PDF-1.7\nclient transport fixture only\n%%EOF");
 
 before(async () => {
@@ -39,19 +42,59 @@ before(async () => {
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
+  fixtureUrl = url;
   const source = await readFile(new URL("../src/services/api.ts", import.meta.url), "utf8");
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   const context = vm.createContext({ process: { env: { EXPO_PUBLIC_WEB_API_URL: url } }, fetch, AbortController, setTimeout, clearTimeout });
-  const module = new vm.SourceTextModule(code, { context });
+  const fileSystemModule = new vm.SyntheticModule(["Directory", "File", "Paths", "UploadType"], function () {
+    class MockDirectory {
+      constructor(...parts) { this.name = String(parts.at(-1)); this.exists = false; }
+      create() { this.exists = true; }
+      delete() { this.exists = false; }
+    }
+    class MockFile {
+      constructor(...parts) {
+        this.uri = String(parts.at(-1));
+        this.name = this.uri.split("/").at(-1);
+        this.exists = false;
+      }
+      async copy(destination) { destination.exists = true; }
+      async upload(url, options) {
+        nativeUploadRequest = { url, name: this.name, options };
+        return { status: 201, body: JSON.stringify({ id: "native-upload" }) };
+      }
+      delete() { this.exists = false; }
+    }
+    this.setExport("Directory", MockDirectory);
+    this.setExport("File", MockFile);
+    this.setExport("Paths", { cache: "cache" });
+    this.setExport("UploadType", { MULTIPART: 1 });
+  }, { context });
+  const module = new vm.SourceTextModule(code, {
+    context,
+    importModuleDynamically: async specifier => {
+      assert.equal(specifier, "expo-file-system");
+      if (fileSystemModule.status === "unlinked") await fileSystemModule.link(() => {});
+      if (fileSystemModule.status === "linked") await fileSystemModule.evaluate();
+      return fileSystemModule;
+    },
+  });
   await module.link(specifier => {
     assert.equal(specifier, "react-native");
     return new vm.SyntheticModule(["Platform"], function () { this.setExport("Platform", { OS: "web" }); }, { context });
   });
   await module.evaluate();
   request = module.namespace.request;
+  uploadLocalFile = module.namespace.uploadLocalFile;
   const librarySource = await readFile(new URL("../src/services/library.ts", import.meta.url), "utf8");
   const libraryModule = new vm.SourceTextModule(ts.transpileModule(librarySource, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText, { context });
-  await libraryModule.link(specifier => { assert.equal(specifier, "./api"); return module; });
+  await libraryModule.link(specifier => {
+    if (specifier === "./api") return module;
+    assert.equal(specifier, "react-native");
+    return new vm.SyntheticModule(["Platform"], function () {
+      this.setExport("Platform", { OS: "web" });
+    }, { context });
+  });
   await libraryModule.evaluate();
   library = libraryModule.namespace.libraryApi;
 });
@@ -89,4 +132,19 @@ test("multipart upload lets fetch add its boundary", async () => {
   const result = await request("/upload", { method: "POST", form, accessToken: "test-token-only" });
   assert.equal(result.multipart, true);
   assert.equal(result.containsFile, true);
+});
+
+test("native PDF upload uses Expo's multipart file transport and authorization header", async () => {
+  const result = await uploadLocalFile("/subjects/subject-1/documents", {
+    uri: "file:///cache/source.pdf",
+    name: "lecture.pdf",
+    mimeType: "application/pdf",
+    accessToken: "test-token-only",
+  });
+  assert.equal(result.id, "native-upload");
+  assert.equal(nativeUploadRequest.url, `${fixtureUrl}/subjects/subject-1/documents`);
+  assert.equal(nativeUploadRequest.name, "lecture.pdf");
+  assert.equal(nativeUploadRequest.options.uploadType, 1);
+  assert.equal(nativeUploadRequest.options.fieldName, "file");
+  assert.equal(nativeUploadRequest.options.headers.Authorization, "Bearer test-token-only");
 });
