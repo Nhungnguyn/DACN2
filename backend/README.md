@@ -60,7 +60,7 @@ Backend cung cấp:
 
 Refresh token ngẫu nhiên chỉ trả một lần cho ứng dụng native; database chỉ lưu SHA-256 hash. Web nhận refresh token trong cookie HttpOnly, SameSite=Lax và Secure trên HTTPS; JavaScript không đọc được cookie. Access token dùng HS256 và thời hạn ngắn. Các endpoint xác thực cần `JWT_SECRET_KEY` riêng, tối thiểu 32 bytes, trong `backend/.env`; khóa đã tạo cục bộ không được đưa vào source hay frontend. `.env.example` chỉ là mẫu. Không dùng migration mới cho giai đoạn này vì các bảng `users` và `refresh_tokens` đã có.
 
-`CORS_ORIGINS` mặc định cho Expo Web localhost. CORS chỉ áp dụng cho client trình duyệt; Expo Go native không bị giới hạn bởi CORS. Khi triển khai Web, đặt biến này thành danh sách JSON chỉ gồm origin frontend tin cậy; không để wildcard khi dùng cookie credentials.
+`CORS_ORIGINS` mặc định cho Expo Web localhost trên cổng 8081/8083 (Expo có thể chọn cổng dự phòng nếu 8081 đang bận). CORS chỉ áp dụng cho client trình duyệt; Expo Go native không bị giới hạn bởi CORS. Khi triển khai Web, đặt biến này thành danh sách JSON chỉ gồm origin frontend tin cậy; không để wildcard khi dùng cookie credentials.
 
 ## AI RAG (Giai đoạn 6)
 
