@@ -24,7 +24,7 @@ export default function SummaryScreen(){
   const [job,setJob]=useState<DocumentSummary|null>(null);
   const [busy,setBusy]=useState(false);const flight=useRef(false);
   const [error,setError]=useState<string|null>(null);
-  const aiReady=!!status.data?.enabled&&!!status.data?.configured&&!status.error;
+  const aiReady=!!status.data?.enabled&&!!status.data?.configured&&!status.data.unavailable_reason&&!status.error;
   async function create(){
     if(flight.current)return;
     if(range&&(!start.trim()||!end.trim())){setError("Điền cả trang đầu và trang cuối cho khoảng trang đã chọn.");return;}
@@ -59,7 +59,7 @@ export default function SummaryScreen(){
       <PrimaryButton label="Chuẩn bị phạm vi tóm tắt" loading={busy} onPress={()=>void create()}/>
     </View>
     <RemoteState loading={status.loading} error={status.error} onRetry={()=>void status.reload()}/>
-    {status.data?<Text style={ui.muted}>{aiReady ? "AI đã sẵn sàng. Bạn chủ động xử lý từng phần và kiểm tra nguồn trong PDF." : "AI chưa sẵn sàng. Bạn có thể chọn phạm vi trước và quay lại khi dịch vụ khả dụng."}</Text>:null}
+    {status.data?<Text style={ui.muted}>{status.data.unavailable_reason ?? (aiReady ? "AI đã sẵn sàng. Bạn chủ động xử lý từng phần và kiểm tra nguồn trong PDF." : "AI chưa sẵn sàng. Bạn có thể chọn phạm vi trước và quay lại khi dịch vụ khả dụng.")}</Text>:null}
     {error?<Text accessibilityRole="alert" style={ui.error}>{friendlyError(error)}</Text>:null}
     {job?<View style={ui.card}>
       <Heading title={job.document_title} subtitle={`Trang ${job.page_start}–${job.page_end} · ${job.model}`}/>

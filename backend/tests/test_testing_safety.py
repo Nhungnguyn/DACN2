@@ -65,3 +65,15 @@ def test_study_plan_migration_refuses_invalid_target_even_with_explicit_flag():
         env={**os.environ,"TEST_DATABASE_URL":"invalid-test-target","TEST_DATABASE_CONFIRMED":"true"},
         capture_output=True,encoding="utf-8",timeout=20)
     assert result.returncode==2 and "invalid-test-target" not in result.stdout
+
+
+def test_study_goal_chain_refuses_application_target_even_with_explicit_flag(tmp_path):
+    target = "postgresql://other:configured-secret@ep-example-pooler.example.neon.tech/app"
+    result = subprocess.run([sys.executable, "scripts/upgrade_study_goals_test.py", "--apply-reviewed-migrations",
+        "--backup-manifest", str(tmp_path / "manifest.json")], cwd=BACKEND_DIR,
+        env={**os.environ, "DATABASE_URL": "postgresql://role:application-secret@ep-example.example.neon.tech/app",
+             "TEST_DATABASE_URL": target, "TEST_DATABASE_CONFIRMED": "true"},
+        capture_output=True, encoding="utf-8", timeout=20)
+    assert result.returncode == 2
+    assert "Từ chối" in result.stdout
+    assert "secret" not in result.stdout + result.stderr

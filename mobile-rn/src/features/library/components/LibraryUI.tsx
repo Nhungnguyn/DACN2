@@ -2,7 +2,7 @@ import { useState, type PropsWithChildren } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { PrimaryButton } from "../../../components/PrimaryButton";
-import { colors, layout } from "../../../theme";
+import { colors, layout, typography } from "../../../theme";
 import { AppIcon, Brand, type IconName } from "../../../components/AppIcon";
 import { documentState, friendlyError } from "../presentation";
 import type { StudyDocument } from "../../../services/library";
@@ -13,13 +13,21 @@ export function formatFileSize(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 }
 
-export function StudyScreen({ children }: PropsWithChildren) {
+export function StudyScreen({ children, reading = false }: PropsWithChildren<{ reading?: boolean }>) {
   const { width } = useWindowDimensions();
-  return <SafeAreaView style={ui.screen} edges={["top", "left", "right"]}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[ui.content, { paddingHorizontal: width < 600 ? 16 : 28 }]}><AppBrand />{children}</ScrollView></SafeAreaView>;
+  return <SafeAreaView style={ui.screen} edges={["top", "left", "right"]}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[ui.content, { paddingHorizontal: width < 600 ? 16 : 28 }, reading && { maxWidth: layout.readingWidth }]}><AppBrand />{children}</ScrollView></SafeAreaView>;
 }
 
 export function AppBrand() {
-  return <View style={ui.brandRow}><Brand /><Text style={ui.brandText}>Study<Text style={{ color: colors.primary }}>AI</Text></Text><View style={{ flex: 1 }} /><Text style={ui.caption}>Học từ tài liệu của bạn</Text></View>;
+  return <View style={ui.brandRow}><Brand /><Text style={ui.brandText}>Study<Text style={{ color: colors.primary }}>AI</Text></Text></View>;
+}
+
+export function Progress({ value, label }: { value: number; label: string }) {
+  const percent = Math.max(0, Math.min(100, value));
+  return <View accessibilityRole="progressbar" accessibilityLabel={label}
+    accessibilityValue={{ min: 0, max: 100, now: Math.round(percent) }} style={ui.progressTrack}>
+    <View style={[ui.progressFill, { width: `${percent}%` }]} />
+  </View>;
 }
 
 export function Heading({ title, subtitle }: { title: string; subtitle?: string }) {
@@ -35,7 +43,7 @@ export function EmptyState({ title, message, icon = "book", action, onPress }: {
 }
 
 export function DevelopmentNotice({ title }: { title: string }) {
-  return <View style={ui.card}><View style={ui.row}><View style={ui.iconTile}><AppIcon name="cards" /></View><Text style={ui.cardTitle}>{title}</Text><Badge label="Đang phát triển" tone="pending" /></View><Text style={ui.muted}>Tính năng đang được hoàn thiện. Bạn vẫn có thể đọc tài liệu, hỏi AI khi dịch vụ sẵn sàng và luyện tập bằng Quiz.</Text></View>;
+  return <View style={ui.card}><View style={ui.row}><View style={ui.iconTile}><AppIcon name="cards" /></View><Text style={ui.cardTitle}>{title}</Text><Badge label="Đang phát triển" tone="pending" /></View><Text style={ui.muted}>Tính năng đang được hoàn thiện. Bạn vẫn có thể đọc tài liệu, hỏi AI khi dịch vụ sẵn sàng và luyện tập bằng bài kiểm tra.</Text></View>;
 }
 
 export function Badge({ label, tone = "neutral" }: { label: string; tone?: "ready" | "pending" | "error" | "neutral" }) {
@@ -54,7 +62,7 @@ export function DocumentCard({ document, onPress, subjectName }: { document: Stu
   const state = documentState(document);
   return <Pressable accessibilityRole="button" accessibilityLabel={`Mở tài liệu ${document.title}`} onPress={onPress} style={({ pressed }) => [ui.card, pressed && { backgroundColor: colors.primarySoft }]}>
     <View style={[ui.row, { flexWrap: "nowrap", alignItems: "flex-start" }]}><View style={ui.iconTile}><AppIcon name="file" /></View><View style={{ flex: 1, gap: 5 }}><Text style={ui.cardTitle}>{document.title}</Text><Text style={ui.caption}>{subjectName ? `${subjectName} · ` : ""}PDF{document.page_count ? ` · ${document.page_count} trang` : ""} · {formatFileSize(document.size_bytes)}</Text></View><Text style={ui.link}>→</Text></View>
-    <View style={ui.row}><Badge label={state.label} tone={state.tone} /><Text style={ui.caption}>Mở tài liệu →</Text></View>
+    <Badge label={state.label} tone={state.tone} />
     {document.status === "failed" && document.processing_error ? <Text style={ui.error}>{friendlyError(document.processing_error)}</Text> : null}
   </Pressable>;
 }
@@ -86,14 +94,14 @@ export function DeleteConfirmation({ title, message, onConfirm }: { title: strin
 export const ui = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { width: "100%", maxWidth: layout.maxWidth, alignSelf: "center", paddingTop: 16, gap: 16, paddingBottom: 32 },
-  title: { color: colors.text, fontSize: 24, lineHeight: 32, fontWeight: "600", letterSpacing: -0.4 },
+  title: { color: colors.text, ...typography.title },
   cardTitle: { color: colors.text, fontSize: 16, lineHeight: 23, fontWeight: "600", flexShrink: 1 },
-  sectionTitle: { color: colors.text, fontSize: 18, lineHeight: 25, fontWeight: "600", flexShrink: 1 },
+  sectionTitle: { color: colors.text, ...typography.section, flexShrink: 1 },
   eyebrow: { color: colors.primary, fontSize: 13, lineHeight: 19, fontWeight: "600" },
-  muted: { color: colors.muted, fontSize: 14, lineHeight: 22 },
+  muted: { color: colors.muted, ...typography.body },
   caption: { color: colors.muted, fontSize: 12, lineHeight: 18 },
   error: { color: colors.danger, lineHeight: 22 },
-  card: { backgroundColor: colors.surface, borderRadius: layout.radius, padding: 16, borderWidth: 1, borderColor: colors.border, gap: 10 },
+  card: { backgroundColor: colors.surface, borderRadius: layout.radius, padding: 16, borderWidth: 1, borderColor: colors.border, gap: 12 },
   state: { padding: 20, alignItems: "center", gap: 10 },
   search: { minHeight: 48, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, color: colors.text, fontSize: 15 },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 12, alignItems: "center" },
@@ -110,4 +118,6 @@ export const ui = StyleSheet.create({
   badge: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8, alignSelf: "flex-start", flexShrink: 1 },
   empty: { padding: 24, borderRadius: layout.radius, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: "center", gap: 12 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
+  progressTrack: { height: 8, borderRadius: 8, backgroundColor: colors.border, overflow: "hidden" },
+  progressFill: { height: "100%", backgroundColor: colors.primary, borderRadius: 8 },
 });

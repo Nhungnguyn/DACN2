@@ -58,17 +58,21 @@ def split_batches(rows):
     return batches
 
 
-def artifact_root(user_id):
-    root=storage_root()/".summaries"/user_id.hex
-    resolved=root.resolve()
-    if resolved!=root or not resolved.is_relative_to(storage_root()):
-        raise HTTPException(503,"Thư mục tóm tắt chưa an toàn.")
-    root.mkdir(parents=True,exist_ok=True)
-    return root
+def artifact_root(user_id, directory=".summaries"):
+    base = storage_root()
+    family = base / directory
+    owner_root = family / user_id.hex
+    for folder in (family, owner_root):
+        # Concurrent first reads/creates may resolve a missing Windows path
+        # differently. Check each existing component after the atomic mkdir.
+        folder.mkdir(exist_ok=True)
+        if folder.resolve(strict=True) != folder:
+            raise HTTPException(503,"Thư mục lưu nội dung học tập chưa an toàn.")
+    return owner_root
 
 
-def artifact_path(user_id,identifier):
-    root=artifact_root(user_id)
+def artifact_path(user_id,identifier,directory=".summaries"):
+    root=artifact_root(user_id,directory)
     path=root/f"{UUID(str(identifier)).hex}.json"
     if path.resolve()!=path:
         raise HTTPException(503,"Đường dẫn tóm tắt chưa an toàn.")
@@ -99,13 +103,13 @@ def load(db,user_id,identifier):
 
 
 @contextmanager
-def exclusive(path):
+def exclusive(path, busy_message="Bản tóm tắt đang được xử lý hoặc còn khóa sau khi tiến trình dừng; hãy kiểm tra backend trước khi thử lại."):
     lock=path.with_suffix(".lock")
     try:
         with lock.open("x",encoding="utf-8") as output:
             output.write(datetime.now(timezone.utc).isoformat())
     except FileExistsError:
-        raise HTTPException(409,"Bản tóm tắt đang được xử lý hoặc còn khóa sau khi tiến trình dừng; hãy kiểm tra backend trước khi thử lại.") from None
+        raise HTTPException(409,busy_message) from None
     try:yield
     finally:lock.unlink(missing_ok=True)
 

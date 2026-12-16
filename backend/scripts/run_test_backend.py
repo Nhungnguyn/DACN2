@@ -82,7 +82,8 @@ def main() -> int:
         with engine.connect() as connection:
             assert_supported_test_schema(connection,
                 require_flashcards=settings.flashcards_enabled,
-                require_study_plans=settings.study_plans_enabled)
+                require_study_plans=settings.study_plans_enabled,
+                require_study_goals=settings.study_goals_enabled)
         budget = None
         if args.gemini_budget_2e_1c:
             approved_hash = synthetic_pdf(APPROVED_PDF)

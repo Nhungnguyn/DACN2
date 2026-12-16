@@ -1,0 +1,216 @@
+from datetime import date, timedelta
+import json
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+import httpx
+import pytest
+
+from app.services.ai_provider import AIProviderError
+from app.services.study_curriculum import LESSON_SYSTEM, MAP_SYSTEM, SINGLE_SYSTEM, lesson_order, maximum_reductions, response_schema
+from fastapi import HTTPException
+from google.genai import types
+from scripts.run_gemini_curriculum_test import ACTIVE, CurriculumTransport, scoped_pilot_ledger
+from testing.gemini_demo_ledger import DemoLedger
+from testing.curriculum_fixture import lesson_fixture, topic_fixture
+from testing.local_app import local_test_app
+from testing.pdf_fixture import pdf_bytes
+
+
+def test_reduction_request_budget_counts_recursive_groups():
+    assert maximum_reductions(1) == 0
+    assert maximum_reductions(4) == 1
+    assert maximum_reductions(5) == 3
+
+
+def test_gemini_wire_schema_agrees_with_backend_requirements():
+    topic = response_schema(MAP_SYSTEM)["properties"]["topics"]["items"]
+    assert "objective" in topic["required"]
+    evidence = topic["properties"]["evidence"]["items"]
+    assert {"chunk_id", "page_start", "page_end", "quote"} == set(evidence["required"])
+    schema = response_schema(LESSON_SYSTEM)
+    lesson = schema["properties"]["lessons"]["items"]
+    assert {"topic_refs", "evidence", "check_answer", "example"} <= set(lesson["required"])
+    assert types.GenerateContentConfig(response_json_schema=schema).response_json_schema == schema
+
+
+def test_reordering_respects_prerequisites_and_stable_numbering():
+    lessons = [{"requires":[]}, {"requires":[1]}, {"requires":[]}]
+    assert lesson_order(lessons, [3,1,2]) == [3,1,2]
+    for invalid in ([2,3,1], [1,1,3]):
+        with pytest.raises(HTTPException) as error:
+            lesson_order(lessons, invalid)
+        assert error.value.status_code == 422
+
+
+def test_curriculum_transport_requires_active_operation_and_persists_one_request(tmp_path):
+    path = tmp_path/"curriculum.sqlite3"
+    limits = {"chat":1,"embedding":0}
+    ledger = DemoLedger(path, "curriculum-test", initialize=True, limits=limits)
+    sent = []
+
+    def respond(request):
+        sent.append(request)
+        return httpx.Response(200, json={})
+
+    with httpx.Client(transport=CurriculumTransport(ledger, httpx.MockTransport(respond))) as client:
+        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
+        content = {"generationConfig":{"maxOutputTokens":8192}}
+        with pytest.raises(AIProviderError) as outside:
+            client.post(url,json=content)
+        assert outside.value.status_code == 403 and not sent
+        token = ACTIVE.set(True)
+        try:
+            assert client.post(url,json=content).status_code == 200
+            with pytest.raises(AIProviderError) as exhausted:
+                client.post(url,json=content)
+            assert exhausted.value.status_code == 429 and len(sent) == 1
+        finally:
+            ACTIVE.reset(token)
+    assert DemoLedger(path,"curriculum-test",limits=limits).status()["remaining"] == {"chat":0,"embedding":0}
+
+
+def test_two_step_pilot_ledger_is_separate_for_each_approved_profile(tmp_path):
+    legacy = tmp_path / "gemini-study-curriculum-two-step-pilot-v1.sqlite3"
+    first = scoped_pilot_ledger(legacy, "a" * 64)
+    second = scoped_pilot_ledger(legacy, "b" * 64)
+    assert first != legacy and second != legacy and first != second
+    assert first.name == "gemini-study-curriculum-two-step-pilot-v1-aaaaaaaaaaaaaaaa.sqlite3"
+
+
+@pytest.mark.parametrize("single", [False, True])
+def test_curriculum_scope_preview_publish_lesson_persistence_and_owner(tmp_path, single):
+    def register(client):
+        result = client.post("/auth/register", json={"email":f"{uuid4().hex}@example.com", "display_name":"Curriculum TEST",
+                                                    "password":"Study-plan-offline-test!"})
+        assert result.status_code == 201
+        return result.json()["access_token"]
+
+    with local_test_app(tmp_path) as app, TestClient(app) as client:
+        owner, other = register(client), register(client)
+        client.headers["Authorization"] = f"Bearer {owner}"
+        subject = client.post("/subjects",json={"name":"Cơ sở dữ liệu"}).json()
+        upload = client.post(f"/subjects/{subject['id']}/documents",files={"file":("keys.pdf",pdf_bytes("Primary keys identify rows."),"application/pdf")})
+        payload = {"title":"Ôn tập", "subject_id":subject["id"], "document_ids":[upload.json()["id"]],
+                   "exam_date":str(date.today()+timedelta(days=4)),"daily_minutes":15,"timezone":"Asia/Ho_Chi_Minh",
+                   "goal":{"target_score_tenths":85,"knowledge_level":"foundation"}}
+        app.state.curriculum_single = single
+        quote = client.post("/study/curricula/quote",json=payload)
+        assert quote.status_code == 200, quote.text
+        assert quote.json()["text_pages"] == [1] and not quote.json()["approved"]
+        assert client.post("/study/curricula",json=payload).status_code == 403
+        calls = []
+        def generate(messages, *, max_output_tokens):
+            calls.append(messages)
+            data = json.loads(messages[-1]["content"])
+            if messages[0]["content"] == MAP_SYSTEM:
+                return json.dumps({"topics":[topic_fixture(data["chunks"][0], "Primary keys")]})
+            if messages[0]["content"] == SINGLE_SYSTEM:
+                source = data["sources"][0]
+                assert "chunk_id" not in source and max_output_tokens == 8192
+                topic = topic_fixture(source | {"chunk_id": None}, "Primary keys")
+                lesson = lesson_fixture(source, topic)
+                topic.pop("objective")
+                return json.dumps({"topics":[topic | {"evidence":lesson["evidence"]}], "lessons":[lesson]})
+            return json.dumps({"lessons":[lesson_fixture(data["sources"][0], data["topics"][0])]}, ensure_ascii=False)
+        app.state.curriculum_scope = quote.json()["scope_digest"]
+        app.state.curriculum_generate = generate
+        app.state.curriculum_call_limit = quote.json()["generation_calls"]
+        assert client.post("/study/curricula",json={**payload,"page_end":2}).status_code == 422
+        response = client.post("/study/curricula",json=payload)
+        assert response.status_code == 200, response.text
+        draft = response.json()
+        assert draft["status"] == "analyzing" and draft["successful_calls"] == 0
+        path = f"/study/curricula/{draft['id']}"
+        assert client.post("/study/curricula",json=payload).json() == draft and len(calls) == 0
+        first = client.post(f"{path}/advance",json={"expected_successful_calls":0})
+        assert first.status_code == 200 and first.json()["phase"] == ("complete" if single else "lesson") and first.json()["successful_calls"] == 1
+        assert client.post(f"{path}/advance",json={"expected_successful_calls":0}).status_code == 409
+        if not single:
+            assert first.json()["topics"][0]["objective"]
+            assert client.post(f"{path}/advance",json={"expected_successful_calls":1}).status_code == 409
+            assert len(calls) == 1
+        response = first if single else client.post(f"{path}/advance",json={"expected_successful_calls":1,"confirm_topics":True})
+        assert response.status_code == 200, response.text
+        draft = response.json()
+        assert draft["status"] == "completed" and draft["lessons"][0]["scheduled_for"] is None
+        assert draft["validation"] == {"stage":"lesson","valid_lessons":[1],"issues":[]}
+        assert len(calls) == (1 if single else 2)
+        edits = {"lessons":[{"title":"Khóa chính và định danh", "minutes":12}]}
+        preview = client.post(f"{path}/preview",json=edits)
+        assert preview.json()["lessons"][0]["scheduled_for"] is not None
+        assert client.get("/study/plans").json() == []
+        published = client.post(f"{path}/publish",json=edits)
+        assert published.status_code == 201, published.text
+        assert published.json()["id"] == draft["id"] and published.json()["generated"]
+        assert client.post(f"{path}/publish",json=edits).json()["id"] == draft["id"]
+        tasks = client.get(f"/study/plans/{draft['id']}/tasks").json()
+        assert len(tasks) == 1 and tasks[0]["has_lesson"]
+        lesson_path = f"/study/tasks/{tasks[0]['id']}/lesson"
+        lesson = client.get(lesson_path).json()
+        assert lesson["title"] == edits["lessons"][0]["title"] and lesson["sources"][0]["page_start"] == 1
+        changed = client.patch(lesson_path, json={"explanation": "Giải thích được sinh viên chỉnh sửa."})
+        assert changed.status_code == 200 and changed.json()["explanation"] == "Giải thích được sinh viên chỉnh sửa."
+        assert changed.json()["sources"] == lesson["sources"] and changed.json()["evidence"] == lesson["evidence"]
+        assert client.get(lesson_path).json()["explanation"] == "Giải thích được sinh viên chỉnh sửa."
+        assert client.patch(lesson_path, json={}).status_code == 422
+        assert client.patch(lesson_path, json={"source_refs": [999]}).status_code == 422
+        deck_path = f"/study/tasks/{tasks[0]['id']}/flashcards"
+        deck = client.post(deck_path)
+        assert deck.status_code == 200 and client.post(deck_path).json() == deck.json()
+        cards = client.get(f"/flashcards/cards?deck_id={deck.json()}").json()
+        assert len(cards) == 1 and cards[0]["answer"] == lesson["check_answer"]
+        quiz_payload = {"document_id":upload.json()["id"],"task_id":tasks[0]["id"],"title":"Kiểm tra bài học",
+            "questions":[{"prompt":f"Khóa chính có tác dụng gì trong tình huống {number}?",
+                          "options":["Định danh bản ghi","Xóa bảng","Xóa tệp","Đổi tên tệp"],
+                          "correct_index":0,"explanation":"Theo nội dung bài học.","source_page":1} for number in range(5)]}
+        assert client.post("/quizzes",json={**quiz_payload,"questions":[
+            quiz_payload["questions"][0] | {"source_page":2}
+        ]}).status_code == 422
+        quiz = client.post("/quizzes",json=quiz_payload)
+        assert quiz.status_code == 201, quiz.text
+        assert client.get(f"/study/tasks/{tasks[0]['id']}").json()["quiz_id"] == quiz.json()["id"]
+        assert client.post("/quizzes",json=quiz_payload).status_code == 409
+        assert client.post(f"/study/plans/{draft['id']}/reschedule",json={"expected_version":published.json()["version"]}).status_code == 200
+        adaptation_path = f"/study/plans/{draft['id']}/adaptation"
+        initial = client.get(adaptation_path).json()
+        assert initial["reviews"][0]["level"] == "insufficient" and initial["changes"] == []
+        quiz_id = quiz.json()["id"]
+        for _ in range(2):
+            exam = client.get(f"/quizzes/{quiz_id}").json()
+            assert client.post(f"/quizzes/{quiz_id}/submissions",json={
+                "request_id":exam["submission_id"],"revision":exam["revision"],
+                "answers":{question["id"]:1 for question in exam["questions"]},
+            }).status_code == 200
+        proposal = client.get(adaptation_path).json()
+        assert proposal["reviews"][0]["level"] == "review"
+        assert proposal["changes"][0]["new_minutes"] > proposal["changes"][0]["old_minutes"]
+        assert client.post(adaptation_path,json={"fingerprint":initial["fingerprint"]}).status_code == 409
+        assert client.post(adaptation_path,json={"fingerprint":proposal["fingerprint"]}).status_code == 200
+        assert client.get(adaptation_path).json()["changes"] == []
+        if single:
+            def wrong_page(messages, *, max_output_tokens):
+                mocked = json.loads(generate(messages, max_output_tokens=max_output_tokens))
+                mocked["lessons"][0]["evidence"][0]["page_end"] += 1
+                return json.dumps(mocked)
+
+            app.state.curriculum_generate = wrong_page
+            trial = client.post("/study/curricula", json={**payload, "title":"Nguồn sai trang"})
+            trial_path = f"/study/curricula/{trial.json()['id']}"
+            rejected = client.post(f"{trial_path}/advance", json={"expected_successful_calls":0})
+            assert rejected.status_code == 200 and rejected.json()["status"] == "failed"
+            assert any(issue["code"] == "invalid_page" and issue["lesson"] == 1
+                       for issue in rejected.json()["validation"]["issues"])
+            assert rejected.json()["lessons"] == []
+            assert client.get(trial_path).json() == rejected.json()
+            assert client.post(f"{trial_path}/publish", json=edits).status_code == 409
+            assert len(client.get("/study/plans").json()) == 1
+        client.headers["Authorization"] = f"Bearer {other}"
+        assert client.get(path).status_code == 404
+        assert client.get(lesson_path).status_code == 404
+        assert client.patch(lesson_path, json={"explanation": "Nội dung trái chủ sở hữu."}).status_code == 404
+        assert client.post(deck_path).status_code == 404
+        assert client.get(adaptation_path).status_code == 404
+    with local_test_app(tmp_path) as app, TestClient(app) as client:
+        client.headers["Authorization"] = f"Bearer {owner}"
+        assert client.get(lesson_path).json()["check_answer"] == "Đối chiếu giải thích với đoạn nguồn đã dẫn."

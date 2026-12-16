@@ -44,6 +44,8 @@ def test_models_define_expected_tables_and_unbounded_vector() -> None:
         "study_plans",
         "study_tasks",
         "study_sessions",
+        "study_goals",
+        "study_lesson_contents",
     }
     embedding_type = Base.metadata.tables["document_chunks"].c.embedding.type
     assert isinstance(embedding_type, Vector)

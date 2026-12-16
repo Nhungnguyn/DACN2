@@ -121,6 +121,16 @@ def test_chat_scope_validation_requires_one_owned_scope():
             document_id=uuid4(),
         )
     assert ChatAskRequest(question="  hello  ", document_id=uuid4()).question == "hello"
+    scoped = ChatAskRequest(question="hello", document_id=uuid4(),
+                            topic="Khóa chính",
+                            page_ranges=[{"page_start":2,"page_end":3}])
+    assert scoped.page_ranges[0].page_end == 3
+    with pytest.raises(ValidationError):
+        ChatAskRequest(question="hello", subject_id=uuid4(),
+                       page_ranges=[{"page_start":2,"page_end":3}])
+    with pytest.raises(ValidationError):
+        ChatAskRequest(question="hello", document_id=uuid4(),
+                       page_ranges=[{"page_start":3,"page_end":2}])
 
 
 def test_vector_retrieval_query_always_filters_user_and_requested_scope():
@@ -140,6 +150,19 @@ def test_vector_retrieval_query_always_filters_user_and_requested_scope():
     assert "document_chunks.embedding" in sql
     assert owner_id in compiled.params.values()
     assert scope_id in compiled.params.values()
+
+
+def test_vector_retrieval_can_be_limited_to_lesson_source_pages():
+    statement = retrieval_statement(
+        user_id=uuid4(),
+        scope=RetrievalScope("document", uuid4(), page_ranges=((2, 3), (7, 7))),
+        query_embedding=[0.1] * settings.ai_embedding_dimensions,
+    )
+    compiled = statement.compile(dialect=postgresql.dialect())
+    sql = str(compiled)
+    assert "document_chunks.page_start >=" in sql
+    assert "document_chunks.page_end <=" in sql
+    assert " OR " in sql
 
 
 def test_prompt_treats_pdf_as_untrusted_and_discards_forged_citations(monkeypatch):

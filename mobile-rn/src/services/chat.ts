@@ -9,6 +9,7 @@ export type ChatSource = {
 };
 
 export type ChatConversation = {
+  task_id?: string | null;
   id: string;
   title: string;
   scope_type: "subject" | "document";
@@ -35,14 +36,26 @@ export type AIStatus = {
   enabled: boolean;
   configured: boolean;
   automatic_indexing?: boolean;
+  subject_chat?: boolean;
+  unavailable_reason?: string | null;
   embedding_model: string;
   embedding_dimensions: number;
   chat_model: string;
   message: string;
 };
 
+export type SubjectChatSources = {
+  subject_id:string;
+  documents:{id:string;title:string;included:boolean;status:string;error?:string|null;chunk_count?:number;embedded_chunk_count?:number;can_index?:boolean}[];
+  can_ask:boolean;
+  message:string;
+};
+
 export type ChatAskInput = {
   question: string;
+  page_ranges?: {page_start:number;page_end:number}[];
+  topic?: string;
+  task_id?: string;
 } & (
   | { document_id: string }
   | { subject_id: string }
@@ -56,6 +69,9 @@ export type ChatAskResult = {
 };
 
 export const chatApi = {
+  subjectSources(token:string,id:string,conversationId?:string) {
+    return request<SubjectChatSources>(`/subjects/${encodeURIComponent(id)}/chat-sources${conversationId?`?conversation_id=${encodeURIComponent(conversationId)}`:""}`,{method:"GET",accessToken:token});
+  },
   status(token: string) {
     return request<AIStatus>("/chat/status", { method: "GET", accessToken: token });
   },

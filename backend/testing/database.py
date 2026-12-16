@@ -19,14 +19,43 @@ class TestDatabaseSafetyError(RuntimeError):
 BASE_SCHEMA_REVISION = "20261127_0001"
 FLASHCARD_SCHEMA_REVISION = "20261130_0002"
 STUDY_PLAN_SCHEMA_REVISION = "20261130_0003"
+STUDY_GOAL_SCHEMA_REVISION = "20261216_0004"
+STUDY_LESSON_SCHEMA_REVISION = "20261216_0005"
+BASE_TABLES = (
+    "users", "refresh_tokens", "subjects", "documents", "document_chunks",
+    "conversations", "messages", "quizzes", "quiz_questions", "quiz_results",
+)
+FLASHCARD_TABLES = ("flashcard_decks", "flashcards", "flashcard_reviews")
+STUDY_PLAN_TABLES = ("study_plans", "study_tasks", "study_sessions")
+STUDY_GOAL_TABLES = ("study_goals",)
+STUDY_LESSON_TABLES = ("study_lesson_contents",)
+SCHEMA_TABLES_BY_REVISION = {
+    BASE_SCHEMA_REVISION: BASE_TABLES,
+    FLASHCARD_SCHEMA_REVISION: BASE_TABLES + FLASHCARD_TABLES,
+    STUDY_PLAN_SCHEMA_REVISION: BASE_TABLES + FLASHCARD_TABLES + STUDY_PLAN_TABLES,
+    STUDY_GOAL_SCHEMA_REVISION: BASE_TABLES + FLASHCARD_TABLES + STUDY_PLAN_TABLES + STUDY_GOAL_TABLES,
+    STUDY_LESSON_SCHEMA_REVISION: (
+        BASE_TABLES + FLASHCARD_TABLES + STUDY_PLAN_TABLES + STUDY_GOAL_TABLES + STUDY_LESSON_TABLES
+    ),
+}
 SCHEMA_TABLE_COUNTS = {
     BASE_SCHEMA_REVISION: 10,
     FLASHCARD_SCHEMA_REVISION: 13,
     STUDY_PLAN_SCHEMA_REVISION: 16,
+    STUDY_GOAL_SCHEMA_REVISION: 17,
+    STUDY_LESSON_SCHEMA_REVISION: 18,
 }
 
 
-def assert_supported_test_schema(connection, *, require_flashcards: bool = False, require_study_plans: bool = False) -> str:
+def schema_tables(revision: str) -> tuple[str, ...]:
+    tables = SCHEMA_TABLES_BY_REVISION.get(revision)
+    if tables is None:
+        raise TestDatabaseSafetyError("Test schema revision is unsupported; no writes performed.")
+    return tables
+
+
+def assert_supported_test_schema(connection, *, require_flashcards: bool = False, require_study_plans: bool = False,
+                                 require_study_goals: bool = False, require_study_curriculum: bool = False) -> str:
     revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
     table_count = len(set(inspect(connection).get_table_names()) - {"alembic_version"})
     expected_count = SCHEMA_TABLE_COUNTS.get(revision)
@@ -34,12 +63,18 @@ def assert_supported_test_schema(connection, *, require_flashcards: bool = False
         raise TestDatabaseSafetyError(
             "Test schema revision/table count is unsupported; no writes performed."
         )
-    if require_flashcards and revision not in {FLASHCARD_SCHEMA_REVISION,STUDY_PLAN_SCHEMA_REVISION}:
+    if require_flashcards and revision not in {
+        FLASHCARD_SCHEMA_REVISION, STUDY_PLAN_SCHEMA_REVISION, STUDY_GOAL_SCHEMA_REVISION, STUDY_LESSON_SCHEMA_REVISION,
+    }:
         raise TestDatabaseSafetyError(
             "Flashcard tests require the reviewed flashcard migration on the TEST database."
         )
-    if require_study_plans and revision != STUDY_PLAN_SCHEMA_REVISION:
+    if require_study_plans and revision not in {STUDY_PLAN_SCHEMA_REVISION, STUDY_GOAL_SCHEMA_REVISION, STUDY_LESSON_SCHEMA_REVISION}:
         raise TestDatabaseSafetyError("Study plan tests require the reviewed study plan migration on the TEST database.")
+    if require_study_goals and revision not in {STUDY_GOAL_SCHEMA_REVISION, STUDY_LESSON_SCHEMA_REVISION}:
+        raise TestDatabaseSafetyError("Personalized goals require the reviewed study goals migration on the TEST database.")
+    if require_study_curriculum and revision != STUDY_LESSON_SCHEMA_REVISION:
+        raise TestDatabaseSafetyError("Topic-based lesson persistence requires the new lesson-content migration on the TEST database.")
     return revision
 
 

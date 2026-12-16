@@ -8,9 +8,10 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 
 const project = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const site = path.join(project,"dist/ui-review");
+const site = path.resolve(project,process.argv[2] ?? "dist/ui-review");
 const run = path.join(project,".expo/ui-review",randomUUID());
 const origin = "http://127.0.0.1:18111";
+const chromePort = 18112;
 const date = "2026-11-30T10:00:00Z";
 const user = {id:randomUUID(),email:"ui-fixture@example.com",display_name:"Sinh viên thử nghiệm",role:"student",is_active:true};
 const session = {access_token:"isolated-ui-fixture-token",token_type:"bearer",expires_in:3600,refresh_token:null,user};
@@ -104,25 +105,26 @@ async function api(req,res,url){
 
 try{
   await mkdir(run,{recursive:true});
-  for(const port of [18111,18117]){const probe=createServer();await new Promise((resolve,reject)=>probe.once("error",reject).listen(port,"127.0.0.1",resolve));await new Promise(resolve=>probe.close(resolve));}
+  for(const port of [18111,chromePort]){const probe=createServer();await new Promise((resolve,reject)=>probe.once("error",reject).listen(port,"127.0.0.1",resolve));await new Promise(resolve=>probe.close(resolve));}
   await writeFile(path.join(run,"ui-fixture.pdf"),"%PDF-1.4\nUI-only picker fixture\n%%EOF");
   server=createServer(async(req,res)=>{try{const url=new URL(req.url,origin);if(url.pathname.startsWith("/api/"))return await api(req,res,url);let target=path.resolve(site,"."+decodeURIComponent(url.pathname));if(target!==site&&!target.startsWith(site+path.sep)){res.writeHead(403).end();return;}let bytes;try{bytes=await readFile(target);}catch{target=path.join(site,"index.html");bytes=await readFile(target);}res.writeHead(200,{"Content-Type":{'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.ico':'image/x-icon','.ttf':'font/ttf'}[path.extname(target)]??'application/octet-stream'}).end(bytes);}catch(error){errors.push(String(error));res.writeHead(500).end();}});
   await new Promise((resolve,reject)=>server.once("error",reject).listen(18111,"127.0.0.1",resolve));
-  chrome=spawn("C:/Program Files/Google/Chrome/Application/chrome.exe",["--headless=new","--remote-debugging-port=18117",`--user-data-dir=${path.join(run,"chrome")}`,"--no-first-run","--disable-default-apps","--disable-background-networking","about:blank"],{windowsHide:true,stdio:"ignore"});
-  const page=await until(async()=>{try{return (await(await fetch("http://127.0.0.1:18117/json/list")).json()).find(p=>p.type==="page");}catch{return null;}},"Chrome");
+  chrome=spawn("C:/Program Files/Google/Chrome/Application/chrome.exe",["--headless=new",`--remote-debugging-port=${chromePort}`,`--user-data-dir=${path.join(run,"chrome")}`,"--no-first-run","--disable-default-apps","--disable-background-networking","about:blank"],{windowsHide:true,stdio:"ignore"});
+  const page=await until(async()=>{try{return (await(await fetch(`http://127.0.0.1:${chromePort}/json/list`)).json()).find(p=>p.type==="page");}catch{return null;}},"Chrome");
   socket=new WebSocket(page.webSocketDebuggerUrl);await new Promise((resolve,reject)=>{socket.addEventListener("open",resolve,{once:true});socket.addEventListener("error",reject,{once:true});});
   socket.addEventListener("message",message=>{const value=JSON.parse(message.data);if(value.id){const callback=pending.get(value.id);pending.delete(value.id);if(value.error)callback?.reject(new Error(value.error.message));else callback?.resolve(value.result);}else{events.push(value);if(value.method==="Runtime.exceptionThrown")errors.push(value.params.exceptionDetails.text);if(value.method==="Network.requestWillBeSent")requests.push(value.params.request.url);}});
   await send("Page.enable");await send("Runtime.enable");await send("Network.enable");await send("Page.setInterceptFileChooserDialog",{enabled:true});
   await viewport(1440,1000);await send("Page.navigate",{url:origin});await waitText("Chào mừng trở lại");
   await fill("Email","ui-fixture@example.com");await fill("Mật khẩu","Ui-fixture-password-2026!");await click("Đăng nhập");
-  await waitText("Tạo môn học đầu tiên");await waitText("Chuẩn bị nguồn rồi đặt câu hỏi");
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('[role=tab]')].map(e=>e.textContent.trim())"),["Trang chủ","Môn học","Tài liệu","AI Chat","Ôn tập"]);
+  await waitText("Bắt đầu từ tài liệu của bạn");
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[role=tab]')].map(e=>e.textContent.trim())"),["Trang chủ","Lộ trình","Tài liệu","Ôn tập","Cá nhân"]);
   await shot("home-empty-desktop.png");await viewport(390,844);await shot("home-empty-mobile.png");
-  await click("AI Chat");await waitText("Thêm PDF để bắt đầu hỏi đáp");
+  await click("Gia sư AI");await waitText("Thêm PDF để bắt đầu hỏi đáp");
   await fill("Câu hỏi cho StudyAI","Bản nháp khi chưa có PDF");
   assert.equal(await draftValue(),"Bản nháp khi chưa có PDF");assert.equal(await isSendDisabled(),true);assert.equal(data.asks,0);await shot("chat-empty-mobile.png");
-  await click("Trang chủ");await waitText("Tạo môn học đầu tiên");await click("Tạo môn học đầu tiên");await fill("Tên môn học","Cơ sở dữ liệu — UI fixture");await click("Lưu môn học");await waitText("Môn học gần đây");assert.equal(data.subjects.length,1);
-  await click("Tài liệu");await waitText("Thư viện đang chờ PDF đầu tiên");await click("+ Thêm tài liệu PDF");await waitText("Chọn PDF từ thiết bị");await shot("upload-mobile.png");
+  await click("Trang chủ");await waitText("Bắt đầu từ tài liệu của bạn");await click("Thêm tài liệu");await waitText("Tên môn học");
+  await fill("Tên môn học","Cơ sở dữ liệu — UI fixture");await click("Lưu môn học");await waitText("Quản lý môn");assert.equal(data.subjects.length,1);
+  await waitText("Chưa có PDF trong mục này");await click("+ Thêm tài liệu PDF");await waitText("Chọn PDF từ thiết bị");await shot("upload-mobile.png");
   await click("Chọn PDF từ thiết bị");const chooser=await until(()=>events.find(e=>e.method==="Page.fileChooserOpened"),"file picker");await send("DOM.setFileInputFiles",{backendNodeId:chooser.params.backendNodeId,files:[path.join(run,"ui-fixture.pdf")]});
   await waitText("PDF đã được xử lý");assert.equal(data.documents.length,1);await click("Mở tài liệu vừa tải");await waitText("Hỏi AI về tài liệu này");await click("Hỏi AI về tài liệu này");await waitText("AI đang tắt trên máy chủ StudyAI");
   assert.equal(await evaluate(`${chatInput}.disabled || ${chatInput}.readOnly`),false);
@@ -149,7 +151,9 @@ try{
   await shot("chat-ready-mobile.png");assert.equal(data.asks,1);assert.equal(data.indexes,1);
   automaticIndexing = true;
   const firstDocument = data.documents[0];
-  const secondDocument = {...firstDocument, id:randomUUID(), title:"PDF thứ hai", chunk_count:3, embedded_chunk_count:0};
+  const secondSubject = {...data.subjects[0], id:randomUUID(), name:"Toán rời rạc — UI fixture"};
+  data.subjects.push(secondSubject);
+  const secondDocument = {...firstDocument, subject_id:secondSubject.id, id:randomUUID(), title:"PDF thứ hai", chunk_count:3, embedded_chunk_count:0};
   data.documents.push(secondDocument);
   approvedJobs.set(firstDocument.id, {running:false, starts:0});
   await send("Page.navigate", {url:`${origin}/chat?documentId=${secondDocument.id}`});
@@ -169,6 +173,11 @@ try{
   await fill("Câu hỏi cho StudyAI","Giải thích PDF thứ nhất");
   await until(async()=>await isSendDisabled()===false,"returning to the already indexed PDF");
   assert.equal(approvedJobs.get(firstDocument.id).starts,0);
+  await clickLabel("Chọn nguồn hỏi AI");
+  await waitText("Phiên này hỗ trợ hỏi đáp theo từng PDF đã được duyệt.");
+  assert.ok(!(await body()).includes("Theo môn học"),"a single-PDF session does not offer unsupported subject chat");
+  await click("Đóng");
+  await viewport(768,900);await shot("chat-ready-tablet.png");
   await viewport(1440,1000);await shot("chat-ready-desktop.png");
   await click("Ôn tập");await waitText("Tính năng đang được hoàn thiện.");assert.ok(!/migration|schema|database/i.test(await body()));await shot("review-desktop.png");
   for(const route of ["/flashcards","/flashcards/review","/flashcards/history","/flashcards/weaknesses",`/flashcards/decks/${randomUUID()}`,"/study","/study/new",`/study/plans/${randomUUID()}`,`/study/edit/${randomUUID()}`,`/study/tasks/${randomUUID()}`]){
@@ -176,9 +185,53 @@ try{
   }
   data.failSubjects=true;await send("Page.navigate",{url:origin+"/subjects"});await waitText("Kết nối thử nghiệm bị gián đoạn.");await shot("subjects-error-desktop.png");data.failSubjects=false;data.delaySubjects=900;await click("Thử lại");await waitText("Đang tải dữ liệu…");await shot("subjects-loading-desktop.png");await waitText("Cơ sở dữ liệu — UI fixture");data.delaySubjects=0;
   await viewport(320,740);await shot("subjects-small-mobile.png");await viewport(1440,1000);
+  await send("Page.navigate",{url:origin+"/documents"});await waitText("Toán rời rạc — UI fixture");
+  await click("Toán rời rạc — UI fixture");await waitText("Chi tiết môn đã chọn");
+  await until(async()=>{const current=await body();return current.includes(secondDocument.title)&&!current.includes(firstDocument.title);},"filter second subject");
+  await click("Cơ sở dữ liệu — UI fixture");
+  await until(async()=>{const current=await body();return current.includes(firstDocument.title)&&!current.includes(secondDocument.title);},"switch back to first subject");
+  await shot("documents-by-subject-desktop.png");
   await send("Page.navigate",{url:origin});await waitText("Tài liệu mới thêm");await shot("home-data-desktop.png");
+  for(const width of [1023,1024,1440,768,390,320]){
+    await viewport(width,width<600?844:900);
+    await until(()=>evaluate(`(()=>{
+      const tabs=[...document.querySelectorAll('[role="tab"]')].map(tab=>tab.getBoundingClientRect());
+      const content=document.querySelector('[aria-label^="Chào "]')?.getBoundingClientRect();
+      if(tabs.length!==5||!content)return false;
+      if(${width}>=1024)return tabs.every(tab=>tab.left===tabs[0].left&&tab.right<=content.left)&&tabs[0].bottom<=tabs[1].top;
+      return tabs.every(tab=>tab.top===tabs[0].top)&&tabs[0].top>content.bottom&&tabs[0].bottom<=innerHeight;
+    })()`),`navigation position at ${width}px`);
+    if(width===1440)await shot("home-sidebar-1440.png");
+  }
+  await viewport(320,740);await shot("home-data-small-mobile.png");
+  await click("Chọn PDF để tạo đề");await waitText("Chọn PDF để tạo đề");
+  await until(()=>evaluate(`!!document.querySelector('[aria-label="Dùng PDF PDF thứ hai"]')`),"PDF choices loaded");
+  await shot("home-quiz-picker-320.png");
+  await clickLabel("Dùng PDF PDF thứ hai");await waitText("Tên bộ đề");
+  assert.equal(await evaluate("new URLSearchParams(location.search).get('documentId')"),secondDocument.id);
+  const originalStatuses=data.documents.map(document=>document.status);
+  data.documents.forEach(document=>{document.status="uploaded";});
+  await send("Page.navigate",{url:origin});await waitText("Chọn PDF để tạo đề");await click("Chọn PDF để tạo đề");
+  await waitText("Chưa có PDF đã trích xuất văn bản để tạo đề");
+  assert.equal(await evaluate(`document.querySelector('[aria-label="Dùng PDF PDF thứ hai"]').getAttribute('aria-disabled')`),"true");
+  await viewport(390,844);await shot("home-quiz-unavailable-390.png");
+  data.documents.forEach((document,index)=>{document.status=originalStatuses[index];});
+  await click("Đóng");
+  for (const [width,height] of [[320,740],[390,844]]) {
+    await viewport(width,height);
+    assert.ok(await evaluate(`(()=>{const row=[...document.querySelectorAll('[aria-label^="Mở hội thoại "]')].at(-1);
+      const tab=document.querySelector('[role=tab]');if(!row||!tab)return false;
+      row.scrollIntoView({block:'end'});const box=row.getBoundingClientRect();
+      return box.top>=0&&box.bottom<=tab.getBoundingClientRect().top&&box.height>=48;})()`),`Recent conversation accessible at ${width}px`);
+    await shot(`home-recent-chat-${width}.png`);
+  }
+  await viewport(768,900);await shot("home-data-tablet.png");
+  const recentConversation=data.conversations.at(-1);
+  await clickLabel(`Mở hội thoại ${recentConversation.title}`);
+  await until(()=>evaluate(`new URLSearchParams(location.search).get('conversationId')===${JSON.stringify(recentConversation.id)}`),"recent conversation route");
+  await click("Cá nhân");await waitText("Lưu hồ sơ");await shot("personal-tablet.png");
   assert.ok(!requests.some(url=>/^https?:/.test(url)&&!url.startsWith(origin)),"App contacted external endpoint");assert.deepEqual(errors,[]);
-  const summary={result:"PASS",backend:"HTTP fixtures only",geminiCalls:0,neonWrites:0,fixtureChatRequests:data.asks,fixtureEmbeddingRequests:data.indexes,screenshots:run,checks:["five tabs and onboarding","empty chat","course creation","DocumentPicker upload","AI off and indexing gate","chat/source citation rendering","switch PDFs, approval, progressive indexing and quiz routing","disabled legacy deep links","loading/error/retry","320/390/1440 responsive","no external app requests"]};
+  const summary={result:"PASS",backend:"HTTP fixtures only",geminiCalls:0,neonWrites:0,fixtureChatRequests:data.asks,fixtureEmbeddingRequests:data.indexes,screenshots:run,checks:["five tabs and onboarding","empty chat","course creation","DocumentPicker upload","AI off and indexing gate","chat/source citation rendering","switch PDFs, approval, progressive indexing and quiz routing","multi-PDF choice and unusable source","recent conversation visible above tabs and opens the correct history","disabled legacy deep links","loading/error/retry","320/390/768/1440 responsive","no external app requests"]};
   await writeFile(path.join(run,"result.json"),JSON.stringify(summary,null,2));console.log(JSON.stringify(summary,null,2));
 }catch(error){if(socket?.readyState===WebSocket.OPEN){await shot("failure.png").catch(()=>{});console.error("UI text:",(await body().catch(()=>"unavailable")).slice(-1800));}throw error;}
 finally{if(socket?.readyState===WebSocket.OPEN)await send("Browser.close").catch(()=>{});socket?.close();chrome?.kill();if(server)await new Promise(resolve=>server.close(resolve));}

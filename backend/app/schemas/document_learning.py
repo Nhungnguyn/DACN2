@@ -87,15 +87,19 @@ class QuizCreate(Input):
     document_id: UUID
     title: str=Field(min_length=1,max_length=255)
     questions: list[QuestionInput]=Field(min_length=1,max_length=30)
+    task_id: UUID|None=None
 
 
 class QuizGenerate(PageRange):
+    task_id: UUID | None = None
     count: int=Field(default=5,strict=True)
 
     @model_validator(mode="after")
     def supported_count(self):
         if self.count not in (5,10,15):
             raise ValueError("Chọn 5, 10 hoặc 15 câu hỏi.")
+        if self.task_id is not None and self.page_start is not None:
+            raise ValueError("Khi tạo đề theo bài học, máy chủ chọn các trang nguồn đã xác minh.")
         return self
 
 
@@ -126,6 +130,7 @@ class QuizSummary(BaseModel):
     title: str
     question_count: int
     created_at: datetime
+    task_id: UUID | None = None
 
 
 class ExamQuestion(BaseModel):
@@ -154,6 +159,7 @@ class ResultQuestion(QuestionInput):
 
 
 class QuizResultResponse(BaseModel):
+    task_id: UUID | None = None
     id: UUID
     quiz_id: UUID
     document_id: UUID

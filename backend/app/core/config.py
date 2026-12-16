@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     gemini_embed_dimension: int = Field(default=768, ge=128, le=3072)
     flashcards_enabled: bool = False
     study_plans_enabled: bool = False
+    study_goals_enabled: bool = False
     flashcards_ai_enabled: bool = False
     ai_api_key: str | None = None
     ai_api_base_url: str = "https://api.openai.com/v1"

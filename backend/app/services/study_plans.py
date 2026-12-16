@@ -1,4 +1,6 @@
 from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
+import json
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
@@ -6,8 +8,9 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.models.study import Document, User
-from app.models.study_plans import StudyPlan, StudyTask, StudySession
-from app.schemas.study_plans import PlanInput, PlanResponse, TaskResponse
+from app.models.study_plans import StudyGoal, StudyLessonContent, StudyPlan, StudyTask, StudySession
+from app.core.config import settings
+from app.schemas.study_plans import PlanInput, PlanPreview, PlanResponse, StudyGoalInput, TaskResponse
 from app.services.library import owned_subject
 from app.services.study_recommendations import candidates_for
 from app.services.study_scheduler import Candidate, allocate, daily_capacity, local_today
@@ -46,6 +49,8 @@ def commit(db):
 
 
 def input_documents(db,user_id,payload,now):
+    if payload.goal and not settings.study_goals_enabled:
+        raise HTTPException(503, "Mục tiêu cá nhân đang chờ triển khai trên môi trường này.")
     owned_subject(db,payload.subject_id,user_id)
     try:
         daily_capacity(now,payload.timezone,payload.exam_date,payload.daily_minutes)
@@ -57,7 +62,25 @@ def input_documents(db,user_id,payload,now):
         raise HTTPException(404,"Có tài liệu không tồn tại hoặc không thuộc tài khoản.")
     if any(document.subject_id!=payload.subject_id for document in documents):
         raise HTTPException(422,"Tài liệu phải thuộc môn học đã chọn.")
+    if payload.goal and any(document.status != "ready" for document in documents):
+        raise HTTPException(422, "Chỉ chọn PDF đã trích xuất văn bản để lập lộ trình cá nhân.")
     return documents
+
+
+def saved_goal(db, plan):
+    if not settings.study_goals_enabled:
+        return None
+    return db.scalar(select(StudyGoal).where(StudyGoal.plan_id == plan.id, StudyGoal.user_id == plan.user_id))
+
+
+def save_goal(db, plan, goal, existing=None):
+    if goal is None:
+        return
+    if existing is None:
+        db.add(StudyGoal(plan_id=plan.id, user_id=plan.user_id, **goal.model_dump()))
+    else:
+        existing.target_score_tenths = goal.target_score_tenths
+        existing.knowledge_level = goal.knowledge_level
 
 
 def active_tasks(db,user_id,plan_id):
@@ -73,7 +96,9 @@ def plan_response(db,plan,now=None):
     reported_sum,reported_count=db.execute(select(func.sum(StudyTask.actual_minutes),func.count(StudyTask.actual_minutes))
         .where(StudyTask.user_id==plan.user_id,StudyTask.plan_id==plan.id)).one()
     values = {field:getattr(plan,field) for field in PlanResponse.model_fields if hasattr(plan,field)}
+    values["goal"] = saved_goal(db, plan)
     values.update({
+        "generated":any(task.resource_key.startswith("gemini:") for task in tasks),
         "subject_name":owned_subject(db,plan.subject_id,plan.user_id).name,
         "today":today,"days_remaining":max(0,(plan.exam_date-today).days),"total_tasks":len(tasks),"completed_tasks":len(completed),
         "missed_tasks":sum(task.status=="missed" for task in tasks),
@@ -89,6 +114,7 @@ def task_response(db,task,plan=None,now=None,subject_name=None):
     today = local_today(now or clock(),plan.timezone)
     return TaskResponse.model_validate({**{field:getattr(task,field) for field in TaskResponse.model_fields if hasattr(task,field)},
         "subject_id":plan.subject_id,"subject_name":subject_name if subject_name is not None else owned_subject(db,plan.subject_id,task.user_id).name,
+        "has_lesson":task.resource_key.startswith("gemini:"),
         "is_overdue":task.scheduled_for is not None and task.scheduled_for<today and task.status!="completed"})
 
 
@@ -125,16 +151,75 @@ def append_event(db,task,*,to_status,new_date,reason,request_id=None,reported_mi
     return event
 
 
+def rule_schedule(db, user_id, payload, now, *, plan_id=None, completed=()):
+    documents = input_documents(db,user_id,payload,now)
+    capacities,occupied,shared_limit = capacity_for(db,user_id,payload,now,exclude_plan=plan_id)
+    candidates = candidates_for(db,user_id,payload,documents,completed,now,block_limit=shared_limit)
+    return allocate(candidates,capacities,occupied)
+
+
+def schedule_preview(payload, assigned, tasks=(), version=None, plan_ids=()):
+    pending = [task for task in tasks if task.status != "completed"]
+    preserved = [task for task in tasks if task.status == "completed"]
+    preserved_keys = {task.resource_key for task in preserved}
+    new_tasks = [(item, day) for item, day in assigned if item.key not in preserved_keys]
+    snapshot = [
+        PlanInput.model_validate(payload.model_dump(include=set(PlanInput.model_fields))).model_dump(mode="json"),
+        version,
+        plan_ids,
+        sorted((str(task.id), task.version) for task in tasks),
+        [(item.key, item.title, item.minutes, day) for item, day in new_tasks],
+    ]
+    return PlanPreview(
+        fingerprint=sha256(json.dumps(snapshot, default=str, sort_keys=True).encode()).hexdigest(),
+        previous=[{"title": task.title, "minutes": task.duration_minutes, "scheduled_for": task.scheduled_for} for task in
+                  sorted(pending, key=lambda task: (task.scheduled_for or date.max, -task.priority, str(task.id)))],
+        proposed=[{"title": item.title, "minutes": item.minutes, "scheduled_for": day} for item, day in
+                  sorted(new_tasks, key=lambda row: (row[1] or date.max, -row[0].priority, row[0].key))],
+        completed_count=len(preserved),
+    )
+
+
+def require_current_preview(payload, preview):
+    fingerprint = getattr(payload, "preview_fingerprint", None)
+    if fingerprint and fingerprint != preview.fingerprint:
+        raise HTTPException(409, "Lịch xem trước đã thay đổi. Hãy xem lại trước khi xác nhận.")
+
+
+def preview_new_plan(db, user_id, payload, assigned):
+    plan_ids = [str(plan_id) for plan_id in db.scalars(
+        select(StudyPlan.id).where(StudyPlan.user_id == user_id).order_by(StudyPlan.id)
+    )]
+    return schedule_preview(payload, assigned, plan_ids=plan_ids)
+
+
+def preview_creation(db, user_id, payload):
+    return preview_new_plan(db, user_id, payload, rule_schedule(db, user_id, payload, clock()))
+
+
 def create_plan(db,user_id,payload):
     lock_owner(db,user_id)
     now = clock()
-    documents = input_documents(db,user_id,payload,now)
-    capacities,occupied,shared_limit = capacity_for(db,user_id,payload,now)
-    candidates = candidates_for(db,user_id,payload,documents,[],now,block_limit=shared_limit)
-    assigned = allocate(candidates,capacities,occupied)
-    plan = StudyPlan(user_id=user_id,**payload.model_dump(exclude={"document_ids"}),document_ids=[str(value) for value in payload.document_ids])
+    assigned = rule_schedule(db, user_id, payload, now)
+    if getattr(payload, "preview_fingerprint", None):
+        require_current_preview(payload, preview_new_plan(db, user_id, payload, assigned))
+    return persist_plan(db,user_id,payload,assigned,now)
+
+
+def persist_plan(db,user_id,payload,assigned,now,*,identifier=None,lesson_contents=None):
+    plan = StudyPlan(id=identifier,user_id=user_id,**payload.model_dump(exclude={"document_ids", "goal", "preview_fingerprint"}),document_ids=[str(value) for value in payload.document_ids])
     db.add(plan); db.flush()
+    save_goal(db, plan, payload.goal)
     add_tasks(db,plan,assigned)
+    if lesson_contents:
+        db.flush()
+        tasks = db.scalars(select(StudyTask).where(
+            StudyTask.plan_id == plan.id, StudyTask.user_id == user_id,
+            StudyTask.resource_key.in_(lesson_contents),
+        )).all()
+        for task in tasks:
+            db.add(StudyLessonContent(task_id=task.id, user_id=user_id,
+                                      content=lesson_contents[task.resource_key]))
     commit(db); db.refresh(plan)
     return plan_response(db,plan,now)
 
@@ -146,28 +231,69 @@ def add_tasks(db,plan,assigned):
             document_id=item.document_id,quiz_id=item.quiz_id,question_id=item.question_id,flashcard_id=item.flashcard_id,source_page=item.source_page))
 
 
-def update_plan(db,user_id,identifier,payload):
-    lock_owner(db,user_id)
+def project_update(db, user_id, identifier, payload, now, *, preview=False):
     plan = owned_plan(db,identifier,user_id)
     if plan.version!=payload.expected_version:
         raise HTTPException(409,"Kế hoạch đã thay đổi; hãy tải lại.")
     if plan.subject_id!=payload.subject_id:
         raise HTTPException(422,"Không đổi môn của kế hoạch; hãy tạo kế hoạch mới.")
-    now = clock()
-    documents = input_documents(db,user_id,payload,now)
+    previous_goal = saved_goal(db, plan)
+    if previous_goal is not None and payload.goal is None:
+        payload = payload.model_copy(update={"goal": StudyGoalInput.model_validate(previous_goal)})
     tasks = active_tasks(db,user_id,plan.id)
-    capacities,occupied,shared_limit = capacity_for(db,user_id,payload,now,exclude_plan=plan.id)
-    candidates = candidates_for(db,user_id,payload,documents,[task for task in tasks if task.status=="completed"],now,block_limit=shared_limit)
-    assigned = allocate(candidates,capacities,occupied)
+    generated = any(task.resource_key.startswith("gemini:") for task in tasks)
+    if generated:
+        if not preview and not payload.preview_fingerprint:
+            raise HTTPException(409, "Hãy xem trước lịch học trước khi chỉnh mục tiêu của lộ trình theo chủ đề.")
+        if not payload.goal or set(map(str, payload.document_ids)) != set(plan.document_ids):
+            raise HTTPException(422, "Giữ tài liệu nguồn và mục tiêu khi điều chỉnh lộ trình theo chủ đề.")
+        input_documents(db, user_id, payload, now)
+        from app.schemas.study_curriculum import LessonEdit
+        from app.services import study_curriculum
+
+        numbered = {int(task.resource_key.rsplit(":", 1)[-1]): task for task in tasks}
+        lessons = [study_curriculum.lesson_for_task(db, user_id, task.id) for _, task in sorted(numbered.items())]
+        edits = [LessonEdit(title=task.title, minutes=task.duration_minutes) for _, task in sorted(numbered.items())]
+        order = sorted(numbered, key=lambda number: -numbered[number].priority)
+        _, assigned, _ = study_curriculum.schedule(db, user_id, plan.id, payload, lessons, edits, existing=tasks, order=order, now=now)
+    else:
+        assigned = rule_schedule(db, user_id, payload, now, plan_id=plan.id,
+                                 completed=[task for task in tasks if task.status == "completed"])
+    return plan, payload, previous_goal, tasks, assigned, generated
+
+
+def preview_update(db, user_id, identifier, payload):
+    plan, payload, _, tasks, assigned, _ = project_update(db, user_id, identifier, payload, clock(), preview=True)
+    return schedule_preview(payload, assigned, tasks, plan.version)
+
+
+def update_plan(db,user_id,identifier,payload):
+    lock_owner(db,user_id)
+    now = clock()
+    plan, payload, previous_goal, tasks, assigned, generated = project_update(db, user_id, identifier, payload, now)
+    if payload.preview_fingerprint:
+        require_current_preview(payload, schedule_preview(payload, assigned, tasks, plan.version))
+    new_days = {item.key: day for item, day in assigned} if generated else {}
     for task in tasks:
-        if task.status!="completed":
+        if task.status=="completed":
+            continue
+        if generated:
+            day = new_days[task.resource_key]
+            if day != task.scheduled_for:
+                append_event(db, task, to_status=task.status, new_date=day, reason="Dời lịch sau khi xác nhận mục tiêu mới.")
+                task.scheduled_for = day
+                task.version += 1
+        else:
             append_event(db,task,to_status=task.status,new_date=task.scheduled_for,reason="Lưu trữ nhiệm vụ cũ khi chỉnh kế hoạch; không xóa lịch sử.")
             task.is_active=False; task.version+=1
-    for field,value in payload.model_dump(exclude={"document_ids","expected_version"}).items():
+    for field,value in payload.model_dump(exclude={"document_ids","expected_version","goal","preview_fingerprint"}).items():
         setattr(plan,field,value)
+    save_goal(db, plan, payload.goal, previous_goal)
     plan.document_ids=[str(value) for value in payload.document_ids]
-    plan.generation+=1; plan.version+=1
-    add_tasks(db,plan,assigned)
+    plan.version+=1
+    if not generated:
+        plan.generation+=1
+        add_tasks(db,plan,assigned)
     commit(db); db.refresh(plan)
     return plan_response(db,plan,now)
 
@@ -182,7 +308,8 @@ def reschedule(db,user_id,identifier,expected_version):
     input_documents(db,user_id,payload,now)
     capacities,occupied,_ = capacity_for(db,user_id,payload,now,exclude_plan=plan.id)
     today = local_today(now,plan.timezone)
-    tasks = [task for task in active_tasks(db,user_id,plan.id) if task.status!="completed"]
+    all_tasks = active_tasks(db,user_id,plan.id)
+    tasks = [task for task in all_tasks if task.status!="completed"]
     candidate_by_key = {}
     for task in tasks:
         earliest = today
@@ -195,11 +322,23 @@ def reschedule(db,user_id,identifier,expected_version):
         overdue = task.status=="missed" or (task.scheduled_for is not None and task.scheduled_for<today)
         candidate_by_key[task.resource_key] = Candidate(task.resource_key,task.title,task.activity,task.duration_minutes,
             task.priority+(100 if overdue else 0),task.reason,earliest)
-    assignment = {item.key:day for item,day in allocate(list(candidate_by_key.values()),capacities,occupied)}
+    scheduled = allocate(list(candidate_by_key.values()),capacities,occupied)
+    generated = bool(all_tasks) and all_tasks[0].resource_key.startswith("gemini:")
+    if generated:
+        from app.schemas.study_curriculum import LessonEdit
+        from app.services import study_curriculum
+        study_input = payload.model_copy(update={"goal":StudyGoalInput.model_validate(saved_goal(db,plan))})
+        ordered = sorted(all_tasks,key=lambda task:int(task.resource_key.rsplit(":",1)[-1]))
+        lessons = [study_curriculum.lesson_for_task(db, user_id, task.id) for task in ordered]
+        edits = [LessonEdit(title=task.title,minutes=task.duration_minutes) for task in ordered]
+        order = [int(task.resource_key.rsplit(":",1)[-1]) for task in sorted(ordered,key=lambda task:-task.priority)]
+        _, scheduled, _ = study_curriculum.schedule(db,user_id,plan.id,study_input,lessons,edits,existing=ordered,order=order)
+    assignment = {item.key:day for item,day in scheduled}
     for task in tasks:
         day = assignment[task.resource_key]
         status = "not_started" if task.status=="missed" else task.status
-        append_event(db,task,to_status=status,new_date=day,reason="Xếp lại từ hôm nay; ưu tiên nhiệm vụ bỏ lỡ, giữ nguyên lịch sử.")
+        reason = "Xếp lại từ hôm nay theo thứ tự bài học và kiến thức nền tảng." if generated else "Xếp lại từ hôm nay; ưu tiên nhiệm vụ bỏ lỡ, giữ nguyên lịch sử."
+        append_event(db,task,to_status=status,new_date=day,reason=reason)
         task.scheduled_for=day; task.status=status; task.version+=1
     plan.version+=1
     commit(db); db.refresh(plan)

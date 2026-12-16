@@ -1,7 +1,7 @@
 import { StyleSheet, View, type ColorValue } from "react-native";
 import { colors } from "../theme";
 
-export type IconName = "home" | "book" | "file" | "chat" | "cards" | "plus" | "clock";
+export type IconName = "home" | "book" | "file" | "chat" | "cards" | "plus" | "clock" | "profile" | "route";
 
 // Small native shapes: no icon font, network font or native dependency required.
 export function AppIcon({ name, color = colors.primary, size = 24 }: { name: IconName; color?: ColorValue; size?: number }) {
@@ -14,6 +14,8 @@ export function AppIcon({ name, color = colors.primary, size = 24 }: { name: Ico
     {name === "cards" ? <><View style={[styles.card, line, { transform: [{ rotate: "-12deg" }], left: 1, top: 2 }]} /><View style={[styles.card, line, { backgroundColor: colors.surface, right: 1, bottom: 2 }]} /></> : null}
     {name === "plus" ? <><View style={{ position: "absolute", width: 16, height: 2, backgroundColor: color }} /><View style={{ width: 2, height: 16, backgroundColor: color }} /></> : null}
     {name === "clock" ? <View style={[styles.clock, line]}><View style={{ width: 1.5, height: 6, backgroundColor: color, position: "absolute", top: 3, left: 8 }} /><View style={{ width: 5, height: 1.5, backgroundColor: color, position: "absolute", top: 9, left: 8 }} /></View> : null}
+    {name === "profile" ? <><View style={[styles.head, line]} /><View style={[styles.shoulders, line]} /></> : null}
+    {name === "route" ? <><View style={[styles.path, line]} /><View style={[styles.stop, { backgroundColor: color, left: 1, bottom: 3 }]} /><View style={[styles.stop, { backgroundColor: color, right: 1, top: 3 }]} /></> : null}
   </View>;
 }
 
@@ -32,6 +34,10 @@ const styles = StyleSheet.create({
   tail: { position: "absolute", width: 5, height: 5, bottom: 1, left: 5, borderLeftWidth: 1.7, transform: [{ rotate: "30deg" }] },
   card: { position: "absolute", width: 17, height: 18, borderRadius: 3 },
   clock: { width: 21, height: 21, borderRadius: 12 },
+  head: { width: 9, height: 9, borderRadius: 6, marginBottom: 2 },
+  shoulders: { width: 18, height: 9, borderTopLeftRadius: 7, borderTopRightRadius: 7, borderBottomLeftRadius: 3, borderBottomRightRadius: 3 },
+  path: { width: 15, height: 13, borderRadius: 5, borderLeftWidth: 0, borderTopLeftRadius: 0, borderBottomLeftRadius: 0 },
+  stop: { width: 6, height: 6, borderRadius: 3, position: "absolute" },
   brand: { flexDirection: "row", alignItems: "center" },
   mark: { width: 36, height: 36, borderRadius: 11, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" },
 });

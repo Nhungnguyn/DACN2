@@ -63,6 +63,7 @@ function AuthNavigator() {
         <Stack.Screen name="flashcards/history" />
         <Stack.Screen name="flashcards/weaknesses" />
         <Stack.Screen name="study/new" />
+        <Stack.Screen name="study/drafts/[id]" />
         <Stack.Screen name="study/plans/[id]" />
         <Stack.Screen name="study/edit/[id]" />
         <Stack.Screen name="study/tasks/[id]" />

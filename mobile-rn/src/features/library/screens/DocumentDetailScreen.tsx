@@ -5,6 +5,7 @@ import { useAuth } from "../../../auth/AuthContext";
 import { libraryApi } from "../../../services/library";
 import { accessPdf } from "../../../services/pdfAccess";
 import { chatApi } from "../../../services/chat";
+import { studyApi } from "../../../services/studyPlans";
 import { PrimaryButton } from "../../../components/PrimaryButton";
 import { Badge, DeleteConfirmation, Heading, RemoteState, SectionHeading, StudyScreen, ui, formatFileSize } from "../components/LibraryUI";
 import { documentState, friendlyError } from "../presentation";
@@ -15,6 +16,7 @@ export default function DocumentDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { runAuthenticated } = useAuth();
   const aiStatus = useRemote(useCallback(() => runAuthenticated(token => chatApi.status(token)), [runAuthenticated]));
+  const planner = useRemote(useCallback(() => runAuthenticated(token => studyApi.status(token)), [runAuthenticated]));
   const automatic = !!aiStatus.data?.automatic_indexing;
   const demo = useDemoIndex(automatic ? id : undefined);
   const [pdfAction, setPdfAction] = useState<"open" | "download" | null>(null);
@@ -68,8 +70,10 @@ export default function DocumentDetailScreen() {
       {Platform.OS === "web" ? <PrimaryButton label="Tải PDF" secondary loading={pdfAction === "download"} disabled={pdfAction !== null} onPress={() => void handlePdf("download")} /> : null}
       {pdfError ? <Text accessibilityRole="alert" style={ui.error}>{friendlyError(pdfError)}</Text> : null}
       <PrimaryButton label="Tóm tắt bằng AI" secondary disabled={metadata.data.status!=="ready"||metadata.data.chunk_count===0} onPress={()=>router.push({pathname:"/learning/summary/[id]",params:{id}})} />
-      <PrimaryButton label="Tạo Quiz bằng AI" secondary disabled={metadata.data.status!=="ready"||metadata.data.chunk_count===0} onPress={()=>router.push({pathname:"/learning/create-quiz",params:{documentId:id}})} />
-      <PrimaryButton label="Quiz: tạo đề, làm bài và ôn câu sai" secondary onPress={()=>router.push({pathname:"/learning/quizzes/[id]",params:{id}})} />
+      <PrimaryButton label="Tạo bài kiểm tra bằng AI" secondary disabled={metadata.data.status!=="ready"||metadata.data.chunk_count===0} onPress={()=>router.push({pathname:"/learning/create-quiz",params:{documentId:id}})} />
+      <PrimaryButton label="Bộ đề đã lưu của PDF" secondary onPress={()=>router.push({pathname:"/learning/quizzes/[id]",params:{id}})} />
+      {planner.data?.enabled&&!planner.error&&metadata.data.status==="ready"?<PrimaryButton label="Lập lộ trình từ PDF này" secondary
+        onPress={()=>router.push({pathname:"/study/new",params:{documentId:id,subjectId:metadata.data!.subject_id}})}/>:null}
       {metadata.data.processing_error ? <Text style={ui.error}>{metadata.data.processing_error}</Text> : null}
       {metadata.data.chunk_count === 0 ? <>
         <Text style={ui.muted}>Có thể thử trích xuất lại file đã lưu. File scan vẫn cần OCR, hiện chưa hỗ trợ.</Text>

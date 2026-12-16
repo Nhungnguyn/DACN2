@@ -1,24 +1,37 @@
 from datetime import date, timedelta
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import delete, func, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user, get_db
 from app.core.config import settings
 from app.models.study import Quiz, QuizQuestion, Subject, User
-from app.models.study_plans import StudyPlan, StudyTask, StudySession
-from app.schemas.study_plans import CalendarDay, DashboardResponse, PlanInput, PlanResponse, PlanUpdate, PlannerStatus, QuizReview, Recommendation, SessionResponse, TaskResponse, TaskUpdate, VersionInput
+from app.models.flashcards import Flashcard, FlashcardDeck
+from app.models.study_plans import StudyLessonContent, StudyPlan, StudyTask, StudySession
+from app.schemas.study_curriculum import CurriculumAdvance, CurriculumDraft, CurriculumEdits, CurriculumInput, CurriculumQuote, LessonContentUpdate, LessonView
+from app.schemas.study_plans import AdaptationApproval, CalendarDay, DashboardResponse, PlanCommit, PlanInput, PlanPreview, PlanResponse, PlanUpdate, PlannerStatus, QuizReview, Recommendation, SessionResponse, StudyGoalInput, TaskResponse, TaskUpdate, VersionInput
+from app.services import study_adaptation
 from app.services import study_plans as service
+from app.services import study_curriculum as curriculum
 from app.services.library import owned_document, owned_subject
 from app.services.study_recommendations import candidates_for
 from app.services.study_scheduler import local_today
 
 router = APIRouter(prefix="/study",tags=["study plans"])
 Database = Annotated[Session,Depends(get_db)]
+LESSON_CONTENT_REVISION = "20261216_0005"
+
+
+def require_lesson_content_schema(db: Session):
+    if db.get_bind().dialect.name == "sqlite":
+        return
+    revision = db.scalar(text("SELECT version_num FROM alembic_version"))
+    if not isinstance(revision, str) or revision < LESSON_CONTENT_REVISION:
+        raise HTTPException(503, "Cần duyệt và áp dụng migration lưu nội dung bài học trước khi chạy AI lộ trình.")
 
 
 def feature_user(user: Annotated[User,Depends(get_current_user)]):
@@ -31,14 +44,132 @@ Owner = Annotated[User,Depends(feature_user)]
 
 
 @router.get("/status",response_model=PlannerStatus)
-def status(user: Annotated[User,Depends(get_current_user)]):
+def status(request: Request, user: Annotated[User,Depends(get_current_user)]):
     return {"enabled":settings.study_plans_enabled,"flashcards_enabled":settings.flashcards_enabled,
+        "goals_enabled": settings.study_plans_enabled and settings.study_goals_enabled,
+        "curriculum_configured": settings.study_plans_enabled and settings.study_goals_enabled
+        and callable(getattr(request.app.state, "curriculum_generate", None))
+        and getattr(request.app.state, "curriculum_call_limit", 0) > 0,
         "message":"Lộ trình dùng quy tắc từ dữ liệu đã lưu, không gọi AI." if settings.study_plans_enabled else "Lộ trình đang tắt; cần duyệt migration trước khi bật."}
 
 
+@router.post("/curricula/quote", response_model=CurriculumQuote)
+def curriculum_quote(payload: CurriculumInput, request: Request, user: Owner, db: Database):
+    quote, _, _ = curriculum.prepare(db, user.id, payload, single=getattr(request.app.state, "curriculum_single", False))
+    scope = quote["scope_digest"]
+    identifier = curriculum.draft_id(payload, scope)
+    bound_draft = getattr(request.app.state, "curriculum_pilot_draft", None)
+    return quote | {"draft_id": identifier, "approved": callable(getattr(request.app.state, "curriculum_generate", None))
+                    and getattr(request.app.state, "curriculum_call_limit", 0) >= quote["generation_calls"]
+                    and getattr(request.app.state, "curriculum_scope", None) == scope
+                    and (bound_draft is None or (identifier == bound_draft and quote["generation_calls"] == 2))}
+
+
+@router.post("/curricula", response_model=CurriculumDraft)
+def analyze_curriculum(payload: CurriculumInput, request: Request, user: Owner, db: Database):
+    single = getattr(request.app.state, "curriculum_single", False)
+    bound_draft = getattr(request.app.state, "curriculum_pilot_draft", None)
+    if not single and bound_draft is None:
+        require_lesson_content_schema(db)
+    return curriculum.start(db, user.id, payload, getattr(request.app.state, "curriculum_generate", None),
+                            getattr(request.app.state, "curriculum_scope", None),
+                            getattr(request.app.state, "curriculum_call_limit", 0), single=single, pilot_draft_id=bound_draft)
+
+
+@router.get("/curricula/{identifier}", response_model=CurriculumDraft)
+def curriculum_draft(identifier: UUID, user: Owner, db: Database):
+    return curriculum.draft_response(db, user.id, identifier, curriculum.read(curriculum.path_for(user.id, identifier)))
+
+
+@router.post("/curricula/{identifier}/advance", response_model=CurriculumDraft)
+def advance_curriculum(identifier: UUID, payload: CurriculumAdvance, request: Request, user: Owner, db: Database):
+    allowed_scope = getattr(request.app.state, "curriculum_scope", None)
+    state = curriculum.read(curriculum.path_for(user.id, identifier))
+    single = state.get("mode") == "single"
+    bound_draft = getattr(request.app.state, "curriculum_pilot_draft", None)
+    if state.get("two_step_pilot", False) != (bound_draft is not None) or (bound_draft is not None and identifier != bound_draft):
+        raise HTTPException(403, "Bản nháp này nằm ngoài phiên hai bước đã duyệt.")
+    if not single and bound_draft is None:
+        require_lesson_content_schema(db)
+    if state["scope"] != allowed_scope or single != getattr(request.app.state, "curriculum_single", False):
+        raise HTTPException(403, "Phạm vi này chưa được duyệt cho phiên Gemini hiện tại.")
+    return curriculum.advance(db, user.id, identifier, payload.expected_successful_calls,
+                              getattr(request.app.state, "curriculum_generate", None), confirm_topics=payload.confirm_topics)
+
+
+@router.post("/curricula/{identifier}/preview", response_model=CurriculumDraft)
+def preview_curriculum(identifier: UUID, payload: CurriculumEdits, user: Owner, db: Database):
+    return curriculum.edit_or_publish(db, user.id, identifier, payload.lessons, order=payload.order)
+
+
+@router.post("/curricula/{identifier}/publish", response_model=PlanResponse, status_code=201)
+def publish_curriculum(identifier: UUID, payload: CurriculumEdits, user: Owner, db: Database):
+    state = curriculum.read(curriculum.path_for(user.id, identifier))
+    if state.get("mode") != "single" and not state.get("two_step_pilot"):
+        require_lesson_content_schema(db)
+    return curriculum.edit_or_publish(db, user.id, identifier, payload.lessons, publish=True, order=payload.order)
+
+
+@router.get("/tasks/{task_id}/lesson", response_model=LessonView)
+def task_lesson(task_id: UUID, user: Owner, db: Database):
+    lesson = curriculum.lesson_for_task(db, user.id, task_id)
+    return {key: value for key, value in lesson.items() if key != "source_chunk_ids"}
+
+
+@router.patch("/tasks/{task_id}/lesson", response_model=LessonView)
+def update_task_lesson(task_id: UUID, payload: LessonContentUpdate, user: Owner, db: Database):
+    require_lesson_content_schema(db)
+    curriculum.lesson_for_task(db, user.id, task_id)
+    saved = db.scalar(select(StudyLessonContent).where(
+        StudyLessonContent.task_id == task_id,
+        StudyLessonContent.user_id == user.id,
+    ))
+    if saved is None:
+        raise HTTPException(409, "Bài học chưa có nội dung đã lưu để cập nhật.")
+    saved.content = saved.content | payload.model_dump(exclude_unset=True)
+    service.commit(db)
+    lesson = curriculum.lesson_for_task(db, user.id, task_id)
+    return {key: value for key, value in lesson.items() if key != "source_chunk_ids"}
+
+
+@router.post("/tasks/{task_id}/flashcards", response_model=UUID)
+def lesson_flashcards(task_id: UUID, user: Owner, db: Database):
+    if not settings.flashcards_enabled:
+        raise HTTPException(503, "Tính năng thẻ ghi nhớ đang tắt.")
+    service.lock_owner(db, user.id)
+    task = service.owned_task(db, task_id, user.id)
+    document = owned_document(db, task.document_id, user.id)
+    plan = service.owned_plan(db, task.plan_id, user.id)
+    if document.subject_id != plan.subject_id:
+        raise HTTPException(409, "PDF không còn thuộc môn học của bài.")
+    deck_id = uuid5(task.id, "lesson-flashcards")
+    if db.scalar(select(FlashcardDeck.id).where(FlashcardDeck.id == deck_id, FlashcardDeck.user_id == user.id)):
+        return deck_id
+    lesson, chunks = curriculum.lesson_chunks(db, user.id, task.id, document)
+    db.add(FlashcardDeck(id=deck_id, user_id=user.id, subject_id=plan.subject_id, document_id=document.id,
+                         name=task.title[:120].strip()))
+    db.flush()
+    db.add(Flashcard(user_id=user.id, deck_id=deck_id, question=lesson["check_question"],
+                     answer=lesson["check_answer"], topic=task.title[:120].strip(), source_document_id=document.id,
+                     source_page=chunks[0].page_start if len(chunks) == 1 else None,
+                     source_chunk_id=chunks[0].id if len(chunks) == 1 else None))
+    service.commit(db)
+    return deck_id
+
+
 @router.post("/plans",response_model=PlanResponse,status_code=201)
-def create(payload: PlanInput,user: Owner,db: Database):
+def create(payload: PlanCommit,user: Owner,db: Database):
     return service.create_plan(db,user.id,payload)
+
+
+@router.post("/plans/preview",response_model=PlanPreview)
+def preview_creation(payload: PlanInput,user: Owner,db: Database):
+    return service.preview_creation(db,user.id,payload)
+
+
+@router.post("/plans/{plan_id}/preview",response_model=PlanPreview)
+def preview_update(plan_id: UUID,payload: PlanUpdate,user: Owner,db: Database):
+    return service.preview_update(db,user.id,plan_id,payload)
 
 
 @router.get("/plans",response_model=list[PlanResponse])
@@ -69,6 +200,16 @@ def remove(plan_id: UUID,user: Owner,db: Database):
 @router.post("/plans/{plan_id}/reschedule",response_model=PlanResponse)
 def reschedule(plan_id: UUID,payload: VersionInput,user: Owner,db: Database):
     return service.reschedule(db,user.id,plan_id,payload.expected_version)
+
+
+@router.get("/plans/{plan_id}/adaptation")
+def adaptation(plan_id: UUID, user: Owner, db: Database):
+    return study_adaptation.preview(db, user.id, service.owned_plan(db, plan_id, user.id))
+
+
+@router.post("/plans/{plan_id}/adaptation", response_model=PlanResponse)
+def apply_adaptation(plan_id: UUID, payload: AdaptationApproval, user: Owner, db: Database):
+    return study_adaptation.apply(db, user.id, plan_id, payload.fingerprint)
 
 
 @router.get("/plans/{plan_id}/tasks",response_model=list[TaskResponse])
@@ -106,6 +247,9 @@ def calendar(plan_id: UUID,start: date,end: date,user: Owner,db: Database):
 def suggestions(plan_id: UUID,user: Owner,db: Database):
     plan=service.owned_plan(db,plan_id,user.id)
     payload=PlanInput.model_validate(plan,from_attributes=True)
+    goal = service.saved_goal(db, plan)
+    if goal is not None:
+        payload = payload.model_copy(update={"goal": StudyGoalInput.model_validate(goal)})
     now=service.clock()
     documents=service.input_documents(db,user.id,payload,now)
     completed=[task for task in service.active_tasks(db,user.id,plan.id) if task.status=="completed"]

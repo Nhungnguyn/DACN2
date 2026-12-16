@@ -1,12 +1,14 @@
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter,Depends,Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user,get_db
+from app.core.config import settings
 from app.models.study import User,Quiz,QuizResult
+from app.models.study_plans import StudyTask
 from app.schemas.document_learning import QuizCreate,QuizExam,QuizGenerate,QuizResultResponse,QuizResultSummary,QuizSubmit,QuizSuggestions,QuizSummary,QuizStatisticsResponse
 from app.services import quiz_learning as service
 from app.services.library import owned_document
@@ -27,7 +29,14 @@ def list_quizzes(user:Owner,db:Database,document_id:UUID|None=None,limit:int=Que
     query=select(Quiz).where(Quiz.user_id==user.id)
     if document_id:
         owned_document(db,document_id,user.id);query=query.where(Quiz.document_id==document_id)
-    return db.scalars(query.order_by(Quiz.created_at.desc(),Quiz.id).offset(offset).limit(limit)).all()
+    quizzes = db.scalars(query.order_by(Quiz.created_at.desc(),Quiz.id).offset(offset).limit(limit)).all()
+    linked = {}
+    if quizzes and settings.study_plans_enabled:
+        linked = dict(db.execute(select(StudyTask.quiz_id, StudyTask.id).where(
+            StudyTask.user_id == user.id, StudyTask.quiz_id.in_([quiz.id for quiz in quizzes]),
+            StudyTask.is_active.is_(True), StudyTask.resource_key.startswith("gemini:"),
+        )).all())
+    return [QuizSummary.model_validate(quiz).model_copy(update={"task_id": linked.get(quiz.id)}) for quiz in quizzes]
 
 
 @router.post("/quizzes",response_model=QuizSummary,status_code=201)
@@ -53,7 +62,7 @@ def author(identifier:UUID,user:Owner,db:Database):
 
 @router.post("/documents/{document_id}/quiz-suggestions",response_model=QuizSuggestions)
 def generate(document_id:UUID,payload:QuizGenerate,user:Owner,db:Database):
-    return service.generate(db,user.id,document_id,payload)
+    return service.generate(db,user.id,document_id,payload,request_id=uuid4().hex)
 
 
 @router.post("/quizzes/{identifier}/submissions",response_model=QuizResultResponse)

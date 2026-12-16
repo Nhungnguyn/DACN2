@@ -1,13 +1,13 @@
 export const colors = {
-  primary: "#216852",
-  primaryDark: "#173F35",
-  primarySoft: "#EAF4EE",
-  accent: "#D7E8B4",
-  background: "#F6F8F7",
+  primary: "#087C6B",
+  primaryDark: "#104D43",
+  primarySoft: "#E3F6F0",
+  accent: "#C3EDDF",
+  background: "#F4F8F7",
   surface: "#FFFFFF",
-  text: "#1D2A26",
-  muted: "#596C63",
-  border: "#DDE6E1",
+  text: "#172E2A",
+  muted: "#4D665F",
+  border: "#D6E7E1",
   danger: "#B42318",
   warning: "#885412",
   warningSoft: "#FFF4DF",
@@ -22,4 +22,10 @@ export const spacing = {
   xl: 32,
 };
 
-export const layout = { maxWidth: 1100, readingWidth: 820, radius: 16, touchSize: 48 };
+export const layout = { maxWidth: 1160, readingWidth: 820, radius: 20, touchSize: 48, desktopBreakpoint: 1024 };
+
+export const typography = {
+  title: { fontSize: 28, lineHeight: 35, fontWeight: "700", letterSpacing: -0.7 },
+  section: { fontSize: 20, lineHeight: 27, fontWeight: "700" },
+  body: { fontSize: 15, lineHeight: 24 },
+} as const;

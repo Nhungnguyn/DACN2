@@ -8,6 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.study import Conversation, Document, DocumentChunk, Message, Subject
+from app.models.study_plans import StudyTask
 from app.services.vector_retrieval import RetrievalScope, RetrievedChunk
 
 SCOPE_METADATA_PREFIX = "studyai:scope:v1:"
@@ -50,7 +51,9 @@ def conversation_scope(db: Session, conversation: Conversation) -> RetrievalScop
                 document_ids = metadata.get("document_ids")
                 if document_ids is not None and (not isinstance(document_ids, list) or not document_ids or kind != "subject"):
                     raise ValueError("Invalid stored document scope")
-                return RetrievalScope(kind, identifier, None if document_ids is None else tuple(UUID(item) for item in document_ids))
+                task_id = UUID(metadata["task_id"]) if kind == "document" and "task_id" in metadata else None
+                return RetrievalScope(kind, identifier, None if document_ids is None else tuple(UUID(item) for item in document_ids),
+                                      task_id=task_id)
         except (AttributeError, KeyError, TypeError, ValueError) as error:
             raise HTTPException(
                 409, "Không thể đọc phạm vi của cuộc hội thoại."
@@ -88,6 +91,8 @@ def save_turn(
         scope_metadata = {"kind": scope.kind, "id": str(scope.identifier)}
         if scope.document_ids is not None:
             scope_metadata["document_ids"] = [str(item) for item in scope.document_ids]
+        if scope.task_id is not None:
+            scope_metadata["task_id"] = str(scope.task_id)
         conversation = Conversation(
             user_id=user_id,
             document_id=anchor_document_id,
@@ -157,6 +162,8 @@ def list_owned_conversations(
                     Subject.user_id == user_id,
                 )
             )
+        elif scope.task_id is not None:
+            label = db.scalar(select(StudyTask.title).where(StudyTask.id == scope.task_id, StudyTask.user_id == user_id))
         else:
             label = db.scalar(
                 select(Document.title).where(
@@ -171,6 +178,7 @@ def list_owned_conversations(
                 "scope_type": scope.kind,
                 "scope_id": scope.identifier,
                 "scope_label": label or "Tài liệu không còn khả dụng",
+                "task_id": scope.task_id,
                 "updated_at": conversation.updated_at,
             }
         )

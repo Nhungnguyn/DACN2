@@ -18,14 +18,16 @@ urlopen = build_opener(_RejectRedirect()).open
 
 
 class AIProviderError(RuntimeError):
-    def __init__(self, message: str, *, status_code: int = 503):
+    def __init__(self, message: str, *, status_code: int = 503, kind: str = 'provider', upstream_status: int | None = None):
         super().__init__(message)
         self.status_code = status_code
+        self.kind = kind
+        self.upstream_status = upstream_status
 
 
 def require_ai_enabled() -> None:
     if not settings.ai_enabled:
-        raise AIProviderError("AI đang tắt. Chỉ bật AI_ENABLED sau khi chủ dự án đồng ý mô hình và chi phí.")
+        raise AIProviderError("AI đang tắt. Chỉ bật AI_ENABLED sau khi chủ dự án đồng ý mô hình và chi phí.", kind='disabled')
 
 
 def _post_json(path: str, payload: dict) -> dict:

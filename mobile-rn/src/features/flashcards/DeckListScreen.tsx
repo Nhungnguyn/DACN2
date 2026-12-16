@@ -3,9 +3,11 @@ import { Text, View } from "react-native";
 import { router } from "expo-router";
 import { useAuth } from "../../auth/AuthContext";
 import { PrimaryButton } from "../../components/PrimaryButton";
+import { AppIcon } from "../../components/AppIcon";
+import { colors } from "../../theme";
 import { flashcardApi } from "../../services/flashcards";
 import { libraryApi } from "../../services/library";
-import { Heading, RemoteState, StudyScreen, ui } from "../library/components/LibraryUI";
+import { Badge, Heading, RemoteState, SectionHeading, StudyScreen, ui } from "../library/components/LibraryUI";
 import { useRemoteList } from "../library/hooks/useRemote";
 import { Choice, Field, FlashcardGate } from "./components";
 
@@ -35,10 +37,14 @@ function DeckList() {
     finally { setBusy(false); }
   }
   return <StudyScreen>
-    <Heading title="Học bằng Flashcard" subtitle="Tự tạo thẻ, nhớ chủ động và ôn đúng lúc." />
-    <PrimaryButton label="Ôn tập hôm nay" onPress={() => router.push("/flashcards/review")} />
-    <View style={ui.row}><PrimaryButton label="Lịch sử ôn" secondary onPress={() => router.push("/flashcards/history")} /><PrimaryButton label="Điểm cần ôn" secondary onPress={() => router.push("/flashcards/weaknesses")} /></View>
-    <PrimaryButton label={adding ? "Đóng form tạo bộ thẻ" : "+ Tạo bộ Flashcard"} secondary disabled={busy} onPress={() => setAdding(!adding)} />
+    <Heading title="Học bằng thẻ ghi nhớ" subtitle="Tự tạo thẻ, nhớ chủ động và ôn đúng lúc." />
+    <View style={[ui.card,{backgroundColor:colors.primarySoft}]}>
+      <Text style={ui.sectionTitle}>Lịch ôn của bạn</Text>
+      {!decks.error&&!decks.loading&&decks.data.length>0?<Text style={ui.muted}>{decks.data.reduce((sum,deck)=>sum+deck.due_count,0)} thẻ đến hạn{decks.hasMore?" trong các bộ đã tải":""}</Text>:null}
+      <View style={ui.row}><PrimaryButton label="Ôn tập hôm nay" onPress={() => router.push("/flashcards/review")} /><PrimaryButton label="Lịch sử ôn" secondary onPress={() => router.push("/flashcards/history")} /><PrimaryButton label="Điểm cần ôn" secondary onPress={() => router.push("/flashcards/weaknesses")} /></View>
+    </View>
+    <SectionHeading title="Bộ thẻ của bạn"/>
+    <PrimaryButton label={adding ? "Đóng mục tạo bộ thẻ" : "+ Tạo bộ thẻ ghi nhớ"} secondary disabled={busy} onPress={() => setAdding(!adding)} />
     {adding ? <View style={ui.card}>
       <Field label="Tên bộ thẻ" value={name} onChange={setName} maxLength={120} />
       <Field label="Mô tả" value={description} onChange={setDescription} multiline />
@@ -55,12 +61,13 @@ function DeckList() {
       {error ? <Text accessibilityRole="alert" style={ui.error}>{error}</Text> : null}
       <PrimaryButton label="Tạo bộ thẻ" loading={busy} onPress={() => void create()} />
     </View> : null}
-    <RemoteState loading={decks.loading} error={decks.error} empty={!decks.data.length ? "Chưa có bộ Flashcard. Tạo bộ đầu tiên để bắt đầu." : undefined} onRetry={() => void decks.reload()} />
-    {decks.data.map(deck => <View key={deck.id} style={ui.card}>
-      <Heading title={deck.name} subtitle={deck.description || undefined} />
-      <Text style={ui.muted}>{deck.card_count} thẻ · {deck.due_count} đến hạn</Text>
+    <RemoteState loading={decks.loading} error={decks.error} empty={!decks.data.length ? "Chưa có bộ thẻ ghi nhớ. Tạo bộ đầu tiên để bắt đầu." : undefined} onRetry={() => void decks.reload()} />
+    <View style={ui.grid}>{decks.data.map(deck => <View key={deck.id} style={[ui.card,{flexBasis:280,flexGrow:1,maxWidth:"100%"}]}>
+      <View style={ui.row}><View style={ui.iconTile}><AppIcon name="cards"/></View><Text style={ui.sectionTitle}>{deck.name}</Text></View>
+      {deck.description?<Text style={ui.muted}>{deck.description}</Text>:null}
+      <View style={ui.row}><Badge label={`${deck.card_count} thẻ`}/><Badge label={`${deck.due_count} đến hạn`} tone={deck.due_count?"pending":"neutral"}/></View>
       <PrimaryButton label="Mở bộ thẻ" secondary onPress={() => router.push({ pathname: "/flashcards/decks/[id]", params: { id: deck.id } })} />
-    </View>)}
+    </View>)}</View>
     {decks.hasMore ? <PrimaryButton label="Tải thêm bộ thẻ" secondary onPress={() => void decks.loadMore()} /> : null}
   </StudyScreen>;
 }

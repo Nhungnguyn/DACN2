@@ -11,10 +11,10 @@ from app.models.study import (
     User,
 )
 from app.models.flashcards import Flashcard, FlashcardDeck, FlashcardReview
-from app.models.study_plans import StudyPlan, StudyTask, StudySession
+from app.models.study_plans import StudyLessonContent, StudyPlan, StudyTask, StudySession
 
 __all__ = [
-    "StudyPlan", "StudyTask", "StudySession",
+    "StudyPlan", "StudyTask", "StudyLessonContent", "StudySession",
     "Flashcard", "FlashcardDeck", "FlashcardReview",
     "Conversation",
     "Document",

@@ -17,9 +17,9 @@ function Quiz(){
   const [revealed,setRevealed]=useState<string[]>([]);
   return <StudyScreen><BackLink/><RemoteState loading={quiz.loading} error={quiz.error} onRetry={()=>void quiz.reload()}/>
     {quiz.data?<><Heading title={quiz.data.title} subtitle={quiz.data.message}/>
-      <PrimaryButton label="Làm bài và chấm điểm tại backend" onPress={()=>router.push({pathname:"/learning/quiz/[id]",params:{id}})}/>
+      <PrimaryButton label="Làm bài và nhận điểm" onPress={()=>router.push({pathname:"/learning/quiz/[id]",params:{id}})}/>
       <PrimaryButton label="Lịch sử kết quả và ôn câu sai" secondary onPress={()=>router.push({pathname:"/learning/results/[id]",params:{id}})}/>
-      {!quiz.data.questions.length?<Text style={ui.muted}>Quiz chưa có câu hỏi để xem lại.</Text>:null}
+      {!quiz.data.questions.length?<Text style={ui.muted}>Bài kiểm tra chưa có câu hỏi để xem lại.</Text>:null}
       {quiz.data.questions.map(question=><View key={question.id} style={ui.card}>
         <Text style={ui.cardTitle}>{question.prompt}</Text>
         {question.options.map((option,index)=><Text key={index} style={ui.muted}>{index+1}. {option}</Text>)}

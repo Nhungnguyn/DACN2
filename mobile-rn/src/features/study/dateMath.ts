@@ -4,6 +4,9 @@ function parse(day:string){
   return new Date(Date.UTC(year,month-1,date));
 }
 const iso=(value:Date)=>value.toISOString().slice(0,10);
+export const formatStudyDate = (day: string) => parse(day).toLocaleDateString("vi-VN", {
+  timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric",
+});
 export const addDays=(day:string,count:number)=>{const value=parse(day);value.setUTCDate(value.getUTCDate()+count);return iso(value);};
 export const moveMonth=(day:string,count:number)=>{const value=parse(day);return iso(new Date(Date.UTC(value.getUTCFullYear(),value.getUTCMonth()+count,1)));};
 export function calendarRange(day:string,mode:"week"|"month"){

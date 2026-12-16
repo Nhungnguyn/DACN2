@@ -22,6 +22,7 @@ from app.services.conversation_history import (
     list_owned_conversations,
 )
 from app.services.rag_chat import answer_question, index_document
+from app.services.ai_provider import AIProviderError
 
 router = APIRouter(tags=["AI chat"])
 
@@ -29,11 +30,17 @@ router = APIRouter(tags=["AI chat"])
 @router.get("/chat/status", response_model=AIStatusResponse)
 def ai_status(request: Request, user: Annotated[User, Depends(get_current_user)]):
     configured = settings.ai_configured
+    defense_status = getattr(request.app.state, "defense_gemini_status", None)
+    try:
+        unavailable_reason = defense_status(user) if defense_status else None
+    except AIProviderError:
+        unavailable_reason = "Không đọc được ngân sách của phiên Gemini."
     return {
         "enabled": settings.ai_enabled,
         "configured": configured,
         "automatic_indexing": getattr(request.app.state, "automatic_indexing", False),
         "subject_chat": getattr(request.app.state, "subject_chat", False),
+        "unavailable_reason": unavailable_reason,
         "embedding_model": settings.embedding_model,
         "embedding_dimensions": settings.embedding_dimensions,
         "chat_model": settings.chat_model,
@@ -96,6 +103,9 @@ def ask_question(
         document_id=payload.document_id,
         subject_id=payload.subject_id,
         conversation_id=payload.conversation_id,
+        page_ranges=payload.page_ranges,
+        topic=payload.topic,
+        task_id=payload.task_id,
     )
 
 

@@ -9,8 +9,6 @@ from app.core.config import settings
 from app.models.study import Quiz, QuizQuestion, QuizResult
 from app.services import ai_provider
 from testing.database import (
-    FLASHCARD_SCHEMA_REVISION,
-    STUDY_PLAN_SCHEMA_REVISION,
     TestDatabaseSafetyError,
     assert_supported_test_schema,
 )
@@ -27,11 +25,9 @@ pytestmark = pytest.mark.skipif(
 def flashcard_client(neon_client, tmp_path, monkeypatch):
     client, db = neon_client
     try:
-        revision = assert_supported_test_schema(db.connection(), require_flashcards=True)
+        assert_supported_test_schema(db.connection(), require_flashcards=True)
     except TestDatabaseSafetyError as error:
         pytest.skip(str(error))
-    assert revision in {FLASHCARD_SCHEMA_REVISION,STUDY_PLAN_SCHEMA_REVISION}
-
     monkeypatch.setattr(settings, "storage_dir", tmp_path)
     monkeypatch.setattr(settings, "flashcards_enabled", True)
     monkeypatch.setattr(settings, "flashcards_ai_enabled", False)

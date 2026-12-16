@@ -31,6 +31,21 @@ class StudyPlan(TimestampMixin, Base):
     generation: Mapped[int] = mapped_column(Integer,nullable=False,default=1,server_default="1")
 
 
+class StudyGoal(Base):
+    __tablename__ = "study_goals"
+    __table_args__ = (
+        ForeignKeyConstraint(["plan_id", "user_id"], ["study_plans.id", "study_plans.user_id"],
+                             ondelete="CASCADE", name="fk_study_goals_plan_owner"),
+        CheckConstraint("target_score_tenths BETWEEN 10 AND 100", name="ck_study_goals_score"),
+        CheckConstraint("knowledge_level IN ('foundation','developing','confident')", name="ck_study_goals_level"),
+    )
+
+    plan_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    target_score_tenths: Mapped[int] = mapped_column(Integer, nullable=False)
+    knowledge_level: Mapped[str] = mapped_column(String(16), nullable=False)
+
+
 class StudyTask(TimestampMixin, Base):
     __tablename__ = "study_tasks"
     __table_args__ = (
@@ -68,6 +83,27 @@ class StudyTask(TimestampMixin, Base):
     reason: Mapped[str] = mapped_column(Text,nullable=False)
     version: Mapped[int] = mapped_column(Integer,nullable=False,default=0,server_default="0")
     is_active: Mapped[bool] = mapped_column(Boolean,nullable=False,default=True,server_default="true")
+
+
+class StudyLessonContent(TimestampMixin, Base):
+    __tablename__ = "study_lesson_contents"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["task_id", "user_id"],
+            ["study_tasks.id", "study_tasks.user_id"],
+            ondelete="CASCADE",
+            name="fk_study_lesson_contents_task_owner",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(content) = 'object'",
+            name="ck_study_lesson_contents_object",
+        ),
+        Index("ix_study_lesson_contents_user_task", "user_id", "task_id"),
+    )
+
+    task_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    content: Mapped[dict] = mapped_column(JSONB, nullable=False)
 
 
 class StudySession(Base):

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 import math
 from uuid import UUID
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -15,6 +15,20 @@ class RetrievalScope:
     kind: str
     identifier: UUID
     document_ids: tuple[UUID, ...] | None = None
+    page_ranges: tuple[tuple[int, int], ...] | None = None
+    task_id: UUID | None = None
+    chunk_ids: tuple[UUID, ...] | None = None
+
+
+def _apply_scope(statement, scope):
+    if scope.chunk_ids is not None:
+        statement = statement.where(DocumentChunk.id.in_(scope.chunk_ids))
+    if scope.page_ranges is None:
+        return statement
+    return statement.where(or_(*(
+        and_(DocumentChunk.page_start >= start, DocumentChunk.page_end <= end)
+        for start, end in scope.page_ranges
+    )))
 
 
 @dataclass(frozen=True)
@@ -59,6 +73,7 @@ def chunk_embedding_counts(
             Document.id.in_(scoped_documents_statement(user_id, scope)),
         )
     )
+    statement = _apply_scope(statement, scope)
     total, embedded = db.execute(statement).one()
     return int(total), int(embedded)
 
@@ -95,6 +110,7 @@ def retrieval_statement(
             Document.id.in_(scoped_documents_statement(user_id, scope)),
         )
     )
+    statement = _apply_scope(statement, scope)
     if scope.kind == "subject" and scope.document_ids is not None:
         ranked = statement.add_columns(func.row_number().over(partition_by=DocumentChunk.document_id,
             order_by=(distance, DocumentChunk.chunk_index)).label("pdf_rank")).subquery()
@@ -104,21 +120,21 @@ def retrieval_statement(
 
 def assert_scope_embedding_dimensions(db: Session, user_id: UUID, scope: RetrievalScope) -> None:
     invalid = db.scalar(
-        select(func.count(DocumentChunk.id)).where(
+        _apply_scope(select(func.count(DocumentChunk.id)).where(
             DocumentChunk.user_id == user_id,
             DocumentChunk.document_id.in_(scoped_documents_statement(user_id, scope)),
             DocumentChunk.embedding.is_not(None),
             (func.vector_dims(DocumentChunk.embedding) != settings.embedding_dimensions)
             | (func.vector_norm(DocumentChunk.embedding) == 0),
-        )
+        ), scope)
     )
     if invalid:
         raise HTTPException(409, "Embedding hiện có không khớp cấu hình hoặc có vector không hợp lệ. Chưa thay đổi dữ liệu; cần kiểm tra mô hình đã dùng.")
     from app.services import embedding_identity
-    rows = db.scalars(select(DocumentChunk).where(
+    rows = db.scalars(_apply_scope(select(DocumentChunk).where(
         DocumentChunk.user_id == user_id,
         DocumentChunk.document_id.in_(scoped_documents_statement(user_id, scope)),
-        DocumentChunk.embedding.is_not(None))).all()
+        DocumentChunk.embedding.is_not(None)), scope)).all()
     documents = {}
     for chunk in rows:
         documents.setdefault(chunk.document_id, []).append(chunk)

@@ -12,54 +12,60 @@ import { pageRange } from "./learningState";
 import { friendlyError } from "../library/presentation";
 
 export default function QuizCreateScreen(){
-  const {documentId,previousId}=useLocalSearchParams<{documentId:string;previousId?:string}>();
+  const {documentId,previousId,taskId,topic,pageStart,pageEnd}=useLocalSearchParams<{documentId:string;previousId?:string;taskId?:string;topic?:string;pageStart?:string;pageEnd?:string}>();
   const {runAuthenticated}=useAuth();
   const previous=useRemote(useCallback(()=>previousId?runAuthenticated(token=>learningApi.author(token,previousId)):Promise.resolve(null),[previousId,runAuthenticated]));
   if(previousId&&!previous.data)return <StudyScreen><BackLink/><RemoteState loading={previous.loading} error={previous.error} onRetry={()=>void previous.reload()}/></StudyScreen>;
-  return <Creator key={previousId??documentId} documentId={documentId} previousId={previousId} initial={previous.data??undefined}/>;
+  return <Creator key={`${previousId??documentId}:${taskId??""}:${pageStart??""}`} documentId={documentId} previousId={previousId} taskId={taskId} topic={topic} pageStart={pageStart} pageEnd={pageEnd} initial={previous.data??undefined}/>;
 }
 
-function Creator({documentId,previousId,initial}:{documentId:string;previousId?:string;initial?:QuizInput}){
+function Creator({documentId,previousId,taskId,topic,pageStart,pageEnd,initial}:{documentId:string;previousId?:string;taskId?:string;topic?:string;pageStart?:string;pageEnd?:string;initial?:QuizInput}){
   const {runAuthenticated}=useAuth();
   const status=useRemote(useCallback(()=>runAuthenticated(token=>chatApi.status(token)),[runAuthenticated]));
-  const [title,setTitle]=useState(initial?`${initial.title} (bản mới)`:"");
+  const [title,setTitle]=useState(initial?`${initial.title} (bản mới)`:topic?`Kiểm tra · ${topic}`:"");
   const [questions,setQuestions]=useState<QuestionInput[]>(initial?.questions??[]);
-  const [start,setStart]=useState("");const [end,setEnd]=useState("");const [count,setCount]=useState("5");
+  const [start,setStart]=useState(pageStart??"");const [end,setEnd]=useState(pageEnd??"");const [count,setCount]=useState("5");
   const [editing,setEditing]=useState<number|null>(null);
   const [busy,setBusy]=useState(false);const flight=useRef(false);
   const [error,setError]=useState<string|null>(null);const [notice,setNotice]=useState<string|null>(null);
-  const aiReady=!status.loading&&!status.error&&!!status.data?.enabled&&!!status.data.configured;
+  const aiReady=!status.loading&&!status.error&&!!status.data?.enabled&&!!status.data.configured&&!status.data.unavailable_reason;
   async function generate(){
     if(flight.current)return;
     if(![5,10,15].includes(Number(count))){setError("Chọn 5, 10 hoặc 15 câu hỏi.");return;}
     if(questions.length+Number(count)>30){setError("Bộ đề tối đa 30 câu. Giảm câu hiện có trước khi gọi AI.");return;}
     flight.current=true;setBusy(true);setError(null);
     try{
-      const result=await runAuthenticated(token=>learningApi.generateQuiz(token,documentId,{...pageRange(start,end),count:Number(count)}));
+      const scope=taskId?{task_id:taskId}:pageRange(start,end);
+      const result=await runAuthenticated(token=>learningApi.generateQuiz(token,documentId,{...scope,count:Number(count)}));
       if(questions.length+result.questions.length>30)throw new Error("Bộ đề tối đa 30 câu. Giảm câu hiện có trước khi thêm đề xuất.");
       setQuestions(current=>[...current,...result.questions]);setNotice(result.message);
-    }catch(reason){setError(reason instanceof Error?reason.message:"Không thể tạo đề xuất.");}
+    }catch(reason){
+      setError(reason instanceof Error?reason.message:"Không thể tạo đề xuất.");
+      void status.reload();
+    }
     finally{flight.current=false;setBusy(false);}
   }
   async function save(){
     if(flight.current)return;
     if(!title.trim()||!questions.length){setError("Nhập tên bộ đề và tạo câu hỏi từ PDF trước khi lưu.");return;}
     flight.current=true;setBusy(true);setError(null);
-    const input={document_id:documentId,title:title.trim(),questions};
+    const input={document_id:documentId,title:title.trim(),questions,...(taskId?{task_id:taskId}:{})};
     try{
       const result=await runAuthenticated(token=>previousId?learningApi.reviseQuiz(token,previousId,input):learningApi.createQuiz(token,input));
       router.replace({pathname:"/learning/quiz/[id]",params:{id:result.id}});
     }catch(reason){setError(reason instanceof Error?reason.message:"Không thể lưu đề.");}
     finally{flight.current=false;setBusy(false);}
   }
-  return <StudyScreen><BackLink/><Heading title={previousId?"Tạo bản đề đã chỉnh sửa":"Tạo bộ đề"} subtitle={previousId?"Chỉnh sửa bản nháp rồi lưu thành bộ đề mới. Bộ đề và kết quả cũ được giữ nguyên.":"Chọn số câu để AI tạo trắc nghiệm từ PDF, sau đó xem và chỉnh sửa trước khi lưu."}/>
+  return <StudyScreen><BackLink/><Heading title={previousId?"Tạo bản đề đã chỉnh sửa":"Tạo bộ đề"} subtitle={previousId?"Chỉnh sửa bản nháp rồi lưu thành bộ đề mới. Bộ đề và kết quả cũ được giữ nguyên.":topic?`Tạo câu hỏi theo bài học “${topic}” từ phạm vi PDF đã chọn.`:"Chọn số câu để AI tạo trắc nghiệm từ PDF, sau đó xem và chỉnh sửa trước khi lưu."}/>
     <Field label="Tên bộ đề" value={title} onChange={setTitle} maxLength={255} editable={!busy}/>
     <View style={ui.card}><Heading title="AI đề xuất từ PDF"/>
       <Text style={ui.muted}>Mỗi câu có bốn lựa chọn. Với PDF dài, AI dùng các đoạn nguồn trải đều trong phạm vi đã chọn; không bảo đảm bao quát mọi trang. Bạn cần rà soát trước khi lưu.</Text>
-      <Field label="Trang đầu (tùy chọn)" value={start} onChange={setStart} maxLength={5} editable={!busy}/>
-      <Field label="Trang cuối (tùy chọn)" value={end} onChange={setEnd} maxLength={5} editable={!busy}/>
+      {taskId?<Text style={ui.muted}>Chỉ lấy câu hỏi từ nguồn đã kiểm chứng của bài học.</Text>:<>
+        <Field label="Trang đầu (tùy chọn)" value={start} onChange={setStart} maxLength={5} editable={!busy}/>
+        <Field label="Trang cuối (tùy chọn)" value={end} onChange={setEnd} maxLength={5} editable={!busy}/>
+      </>}
       <Text style={ui.eyebrow}>Số câu hỏi</Text><View style={ui.row}>{[5,10,15].map(value=><Choice key={value} label={`${value} câu`} active={count===String(value)} disabled={busy} onPress={()=>setCount(String(value))}/>)}</View>
-      <Text style={ui.muted}>{status.loading ? "Đang kiểm tra AI…" : status.error ? "Chưa kết nối được dịch vụ AI. Hãy kiểm tra mạng và thử kiểm tra lại. Các câu hỏi trong bản nháp vẫn được giữ." : !status.data?.enabled ? "AI chưa được bật nên hiện chưa thể tạo câu hỏi từ PDF. Vui lòng liên hệ người quản lý ứng dụng để bật dịch vụ, sau đó chọn Kiểm tra lại AI. Bạn vẫn có thể chỉnh sửa và lưu bản nháp đã có." : !status.data.configured ? "Dịch vụ AI chưa được cấu hình đầy đủ. Vui lòng liên hệ người quản lý ứng dụng, sau đó chọn Kiểm tra lại AI." : "AI sẵn sàng đề xuất câu hỏi. Hãy xem và chỉnh sửa trước khi lưu."}</Text>
+      <Text style={ui.muted}>{status.loading ? "Đang kiểm tra AI…" : status.error ? "Chưa kết nối được dịch vụ AI. Hãy kiểm tra mạng và thử kiểm tra lại. Các câu hỏi trong bản nháp vẫn được giữ." : !status.data?.enabled ? "AI chưa được bật nên hiện chưa thể tạo câu hỏi từ PDF. Vui lòng liên hệ người quản lý ứng dụng để bật dịch vụ, sau đó chọn Kiểm tra lại AI. Bạn vẫn có thể chỉnh sửa và lưu bản nháp đã có." : !status.data.configured ? "Dịch vụ AI chưa được cấu hình đầy đủ. Vui lòng liên hệ người quản lý ứng dụng, sau đó chọn Kiểm tra lại AI." : status.data.unavailable_reason ?? "AI sẵn sàng đề xuất câu hỏi. Hãy xem và chỉnh sửa trước khi lưu."}</Text>
       {aiReady?<PrimaryButton label="Yêu cầu đề xuất AI" loading={busy} onPress={()=>void generate()}/>:<PrimaryButton label="Kiểm tra lại AI" secondary loading={status.loading} disabled={busy} onPress={()=>void status.reload()}/>}
     </View>
     {notice?<Text style={ui.muted}>{notice}</Text>:null}

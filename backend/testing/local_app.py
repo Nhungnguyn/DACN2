@@ -49,7 +49,7 @@ def local_test_app(root):
     from app.models import study,flashcards,study_plans  # noqa: F401
     from app.services import ai_provider,document_summary,quiz_learning,rag_chat
     from app.services import flashcards as cards
-    from app.services.vector_retrieval import RetrievedChunk,scoped_documents_statement
+    from app.services.vector_retrieval import RetrievedChunk,_apply_scope,scoped_documents_statement
     root=Path(root).resolve();root.mkdir(parents=True,exist_ok=True)
     engine=create_engine(f"sqlite+pysqlite:///{root/'isolated.sqlite'}",connect_args={"check_same_thread":False})
     @event.listens_for(engine,"connect")
@@ -92,14 +92,15 @@ def local_test_app(root):
     def retrieve(db,*,user_id,scope,query_embedding):
         # pgvector distance is replaced only in this test adapter. Owner/scope
         # selection is still executed by the real ORM on actual stored rows.
-        rows=db.execute(select(study.DocumentChunk,study.Document).join(study.Document,study.Document.id==study.DocumentChunk.document_id).where(
+        query=select(study.DocumentChunk,study.Document).join(study.Document,study.Document.id==study.DocumentChunk.document_id).where(
             study.DocumentChunk.user_id==user_id,study.Document.user_id==user_id,study.DocumentChunk.embedding.is_not(None),
-            study.Document.id.in_(scoped_documents_statement(user_id,scope))).order_by(study.DocumentChunk.chunk_index).limit(settings.rag_top_k)).all()
+            study.Document.id.in_(scoped_documents_statement(user_id,scope)))
+        rows=db.execute(_apply_scope(query,scope).order_by(study.DocumentChunk.chunk_index).limit(settings.rag_top_k)).all()
         return [RetrievedChunk(id=c.id,document_id=d.id,title=d.title,page_start=c.page_start,page_end=c.page_end,text=c.text,distance=0.0) for c,d in rows]
     try:
         with ExitStack() as patches:
             for name,value in {"ai_provider":"mock","ai_enabled":True,"ai_embedding_dimensions":768,
-                "flashcards_enabled":True,"study_plans_enabled":True,"flashcards_ai_enabled":False,
+                "flashcards_enabled":True,"study_plans_enabled":True,"study_goals_enabled":True,"flashcards_ai_enabled":False,
                 "storage_dir":root/"storage","jwt_secret_key":secret_file.read_text(encoding="utf-8"),
                 "cors_origins":["http://127.0.0.1:18111","http://127.0.0.1:18116"]}.items():
                 patches.enter_context(patch.object(settings,name,value))

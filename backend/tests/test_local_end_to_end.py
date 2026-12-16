@@ -64,8 +64,44 @@ def test_real_http_auth_pdf_summary_quiz_flashcards_planner_and_restart(tmp_path
         assert tasks
         complete=client.post(f"/study/tasks/{tasks[0]['id']}/progress",json={"status":"completed","expected_version":tasks[0]["version"],"request_id":str(uuid4()),"actual_minutes":5})
         assert complete.status_code in (200,201),complete.text
+        assert client.get("/study/status").json()["goals_enabled"] is True
+        goal = {"target_score_tenths": 85, "knowledge_level": "foundation"}
+        personal_payload = {"subject_id":subject["id"],"document_ids":[did],"title":"Personal exam plan",
+                            "exam_date":str(date.today()+timedelta(days=7)),"daily_minutes":30,"timezone":"Asia/Ho_Chi_Minh"}
+        creation = client.post("/study/plans/preview", json={**personal_payload, "goal": goal})
+        assert creation.status_code == 200, creation.text
+        assert creation.json()["proposed"]
+        assert len(client.get("/study/plans").json()) == 1
+        personal = client.post("/study/plans",json={**personal_payload,"goal":goal,"preview_fingerprint":creation.json()["fingerprint"]})
+        assert personal.status_code == 201, personal.text
+        assert client.post("/study/plans", json={**personal_payload, "goal": goal,
+                           "preview_fingerprint": creation.json()["fingerprint"]}).status_code == 409
+        personal_path = f"/study/plans/{personal.json()['id']}"
+        personal_tasks = client.get(f"{personal_path}/tasks").json()
+        reading = [task for task in personal_tasks if task["activity"] == "read_pdf"]
+        assert [(task["source_page"], task["duration_minutes"]) for task in reading] == [(1, 5)]
+        edited = client.patch(personal_path,json={**personal_payload,"expected_version":personal.json()["version"]})
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["goal"] == goal
+        changed_goal = {**goal, "target_score_tenths": 95}
+        revision = {**personal_payload, "daily_minutes": 40, "goal": changed_goal,
+                    "expected_version": edited.json()["version"]}
+        before_tasks = client.get(f"{personal_path}/tasks").json()
+        preview = client.post(f"{personal_path}/preview", json=revision)
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["previous"] and preview.json()["proposed"]
+        assert client.get(f"{personal_path}/tasks").json() == before_tasks
+        assert client.get(personal_path).json()["goal"] == goal
+        mismatch = client.patch(personal_path, json={**revision, "daily_minutes": 41, "preview_fingerprint": preview.json()["fingerprint"]})
+        assert mismatch.status_code == 409
+        applied = client.patch(personal_path, json={**revision, "preview_fingerprint": preview.json()["fingerprint"]})
+        assert applied.status_code == 200, applied.text
+        assert applied.json()["goal"] == changed_goal
         assert client.delete(f"/documents/{did}").status_code==409
         client.headers["Authorization"]=f"Bearer {users[1]['access_token']}"
+        assert client.get(personal_path).status_code == 404
+        assert client.post(f"{personal_path}/preview", json=revision).status_code == 404
+        assert client.post("/study/plans/preview", json=personal_payload).status_code == 404
         for path in (f"/documents/{did}",f"/subjects/{subject['id']}",f"/quizzes/{quiz['id']}",f"/summaries/{job['id']}",f"/flashcards/cards/{card.json()['id']}",f"/study/plans/{plan.json()['id']}"):
             assert client.get(path).status_code==404,path
     # New app and sessions over persisted test SQL/file storage, no reset.
@@ -76,6 +112,8 @@ def test_real_http_auth_pdf_summary_quiz_flashcards_planner_and_restart(tmp_path
         client.headers["Authorization"]=f"Bearer {session['access_token']}"
         assert client.get(f"/documents/{did}/file").content==raw
         assert client.get(f"/summaries/{job['id']}").json()["status"]=="completed"
+        assert client.get(personal_path).json()["goal"] == changed_goal
+        assert client.get(f"/study/tasks/{tasks[0]['id']}").json()["status"] == "completed"
         refreshed=client.post("/auth/refresh",json={"refresh_token":session["refresh_token"]})
         assert refreshed.status_code==200,refreshed.text
         assert client.post("/auth/logout",json={"refresh_token":refreshed.json()["refresh_token"]}).status_code==204

@@ -1,10 +1,11 @@
 import { useCallback, useRef, useState, type PropsWithChildren } from "react";
-import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, ScrollView, Text, TextInput, View, type TextInputProps } from "react-native";
 import { router } from "expo-router";
 import { useAuth } from "../../auth/AuthContext";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { flashcardApi, type CardInput } from "../../services/flashcards";
 import { libraryApi, type StudyDocument } from "../../services/library";
+import { colors } from "../../theme";
 import { DevelopmentNotice, Heading, RemoteState, StudyScreen, ui } from "../library/components/LibraryUI";
 import { useRemote, useRemoteList } from "../library/hooks/useRemote";
 
@@ -12,10 +13,10 @@ export function FlashcardGate({ children }: PropsWithChildren) {
   const { runAuthenticated } = useAuth();
   const status = useRemote(useCallback(() => runAuthenticated(token => flashcardApi.status(token)), [runAuthenticated]));
   if ((!status.data && status.loading) || status.error || !status.data?.enabled) return <StudyScreen>
-    <Heading title="Flashcard và ôn tập" />
+    <Heading title="Thẻ ghi nhớ và ôn tập" />
     <RemoteState loading={status.loading} error={status.error} onRetry={() => void status.reload()} />
-    {status.data && !status.data.enabled ? <DevelopmentNotice title="Flashcard" /> : null}
-    <PrimaryButton label="Đến Ôn tập và Quiz" secondary onPress={() => router.replace("/(tabs)/review")} />
+    {status.data && !status.data.enabled ? <DevelopmentNotice title="Thẻ ghi nhớ" /> : null}
+    <PrimaryButton label="Đến mục Ôn tập" secondary onPress={() => router.replace("/(tabs)/review")} />
   </StudyScreen>;
   return children;
 }
@@ -24,12 +25,12 @@ export function BackLink() {
   return <Pressable accessibilityRole="button" style={{ minHeight: 44, justifyContent: "center" }} onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)/review")}><Text style={ui.link}>← Quay lại</Text></Pressable>;
 }
 
-export function Field({ label, value, onChange, maxLength = 2000, multiline = false, editable = true }: { label: string; value: string; onChange: (text: string) => void; maxLength?: number; multiline?: boolean; editable?: boolean }) {
-  return <View style={{ gap: 6 }}><Text style={ui.eyebrow}>{label}</Text><TextInput editable={editable} accessibilityLabel={label} value={value} onChangeText={onChange} maxLength={maxLength} multiline={multiline} style={[ui.search, multiline && { minHeight: 100, paddingVertical: 14, textAlignVertical: "top" }]} /></View>;
+export function Field({ label, value, onChange, maxLength = 2000, multiline = false, editable = true, inputMode }: { label: string; value: string; onChange: (text: string) => void; maxLength?: number; multiline?: boolean; editable?: boolean; inputMode?: TextInputProps["inputMode"] }) {
+  return <View style={{ gap: 6 }}><Text style={ui.eyebrow}>{label}</Text><TextInput editable={editable} accessibilityLabel={label} value={value} onChangeText={onChange} maxLength={maxLength} multiline={multiline} inputMode={inputMode} style={[ui.search, multiline && { minHeight: 100, paddingVertical: 14, textAlignVertical: "top" }]} /></View>;
 }
 
 export function Choice({ label, active, onPress, disabled = false }: { label: string; active: boolean; onPress: () => void; disabled?: boolean }) {
-  return <Pressable disabled={disabled} accessibilityRole="button" accessibilityState={{ selected: active, disabled }} onPress={onPress} style={[ui.card, { minHeight: 48, padding: 12, borderColor: active ? "#216852" : "#DDE6E1", backgroundColor: active ? "#EAF4EE" : "#FFFFFF", opacity: disabled ? 0.5 : 1, flexGrow: 1 }]}><Text style={active ? ui.eyebrow : ui.muted}>{active ? "✓ " : ""}{label}</Text></Pressable>;
+  return <Pressable disabled={disabled} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active, disabled }} onPress={onPress} style={[ui.card, { minHeight: 48, padding: 12, borderColor: active ? colors.primary : colors.border, backgroundColor: active ? colors.primarySoft : colors.surface, opacity: disabled ? 0.5 : 1, flexGrow: 1 }]}><Text style={active ? ui.eyebrow : ui.muted}>{active ? "✓ " : ""}{label}</Text></Pressable>;
 }
 
 export function CardEditor({ subjectId, fixedDocumentId, initial, onSave, onClose }: { subjectId: string; fixedDocumentId: string | null; initial?: CardInput; onSave: (input: CardInput) => Promise<void>; onClose: () => void }) {
@@ -59,7 +60,7 @@ export function CardEditor({ subjectId, fixedDocumentId, initial, onSave, onClos
   }
   return <Modal transparent visible animationType="slide" onRequestClose={() => { if (!busy) onClose(); }}>
     <View style={ui.overlay}><View style={[ui.dialog, { maxHeight: "92%" }]}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14 }}>
-      <Heading title="Nội dung Flashcard" />
+      <Heading title="Nội dung thẻ ghi nhớ" />
       <Field label="Câu hỏi" value={question} onChange={setQuestion} multiline editable={!busy} />
       <Field label="Đáp án" value={answer} onChange={setAnswer} multiline maxLength={6000} editable={!busy} />
       <Field label="Chủ đề tự đặt (tùy chọn)" value={topic} onChange={setTopic} maxLength={120} editable={!busy} />

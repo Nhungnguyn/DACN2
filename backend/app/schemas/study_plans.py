@@ -13,6 +13,16 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid",str_strip_whitespace=True)
 
 
+class AdaptationApproval(Input):
+    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class StudyGoalInput(Input):
+    model_config = ConfigDict(from_attributes=True)
+    target_score_tenths: int = Field(ge=10, le=100, strict=True)
+    knowledge_level: Literal["foundation", "developing", "confident"]
+
+
 class PlanInput(Input):
     title: str = Field(min_length=1,max_length=160)
     subject_id: UUID
@@ -20,6 +30,7 @@ class PlanInput(Input):
     daily_minutes: int = Field(ge=1,le=480,strict=True)
     timezone: str = Field(min_length=1,max_length=64)
     document_ids: list[UUID] = Field(min_length=1,max_length=20)
+    goal: StudyGoalInput | None = None
 
     @field_validator("timezone")
     @classmethod
@@ -38,8 +49,25 @@ class PlanInput(Input):
         return value
 
 
-class PlanUpdate(PlanInput):
+class PlanCommit(PlanInput):
+    preview_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+class PlanUpdate(PlanCommit):
     expected_version: int = Field(ge=0,strict=True)
+
+
+class PreviewTask(BaseModel):
+    title: str
+    minutes: int
+    scheduled_for: date | None
+
+
+class PlanPreview(BaseModel):
+    fingerprint: str
+    previous: list[PreviewTask]
+    proposed: list[PreviewTask]
+    completed_count: int
 
 
 class VersionInput(Input):
@@ -58,6 +86,7 @@ class PlanResponse(PlanInput):
     subject_name: str
     version: int
     generation: int
+    generated: bool = False
     created_at: datetime
     updated_at: datetime
     today: date
@@ -96,6 +125,7 @@ class TaskResponse(BaseModel):
     version: int
     is_active: bool
     is_overdue: bool
+    has_lesson: bool = False
 
 
 class SessionResponse(BaseModel):
@@ -133,6 +163,8 @@ class PlannerStatus(BaseModel):
     enabled: bool
     flashcards_enabled: bool
     message: str
+    goals_enabled: bool = False
+    curriculum_configured: bool = False
 
 
 class Recommendation(BaseModel):

@@ -9,9 +9,30 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.models.flashcards import Flashcard, FlashcardDeck
-from app.models.study import Document, Quiz, QuizQuestion, QuizResult
+from app.models.study import Document, DocumentChunk, Quiz, QuizQuestion, QuizResult
 from app.services.study_scheduler import Candidate, local_today
 from app.services.quiz_history import historical_entries
+
+
+def reading_lessons(db, user_id, documents, goal, today):
+    estimates = {"foundation": 4, "developing": 3, "confident": 2}
+    minutes_per_page = estimates[goal.knowledge_level] + int(goal.target_score_tenths >= 85)
+    by_document = defaultdict(list)
+    pages = db.execute(select(DocumentChunk.document_id, DocumentChunk.page_start, DocumentChunk.page_end)
+        .where(DocumentChunk.user_id == user_id, DocumentChunk.document_id.in_([item.id for item in documents]))
+        .distinct().order_by(DocumentChunk.document_id, DocumentChunk.page_start, DocumentChunk.page_end))
+    for identifier, start, end in pages:
+        by_document[identifier].extend(range(start, end + 1))
+    if any(not by_document[item.id] for item in documents):
+        raise HTTPException(422, "Có PDF chưa có trang trích xuất được văn bản.")
+    lessons = []
+    for document in documents:
+        for page in sorted(set(by_document[document.id])):
+            lessons.append(Candidate(f"page:{document.id}:{page:03d}", f"{document.title} · Trang {page}"[:500],
+                "read_pdf", minutes_per_page, 70 if goal.knowledge_level == "foundation" else 35,
+                "Đọc trang có văn bản, ghi lại ý chính và tự nhắc lại trước khi chuyển trang.",
+                today, document_id=document.id, source_page=page))
+    return lessons
 
 
 def candidates_for(db, user_id, payload, documents, completed_tasks, now, block_limit=None):
@@ -73,15 +94,17 @@ def candidates_for(db, user_id, payload, documents, completed_tasks, now, block_
         priority = 90+min(20,overdue) if due <= now else 60
         source_document=document_by_id.get(card.source_document_id)
         source_page=card.source_page if source_document and source_document.page_count and card.source_page and 1<=card.source_page<=source_document.page_count else None
-        result.append(Candidate(f"card:{card.id}:{card.version}",f"Ôn Flashcard: {card.question}"[:500],"flashcard",min(3,size),priority,
+        result.append(Candidate(f"card:{card.id}:{card.version}",f"Ôn thẻ ghi nhớ · {card.question}"[:500],"flashcard",min(3,size),priority,
             f"Thẻ đến hạn {due_date.isoformat()} theo múi giờ kế hoạch; ưu tiên thẻ đã quá hạn. Đây là tín hiệu tự đánh giá.",max(today,due_date),
             document_id=card.source_document_id,flashcard_id=card.id,source_page=source_page))
     for quiz in quizzes:
         if by_quiz[quiz.id]:
-            result.append(Candidate(f"quiz:{quiz.id}",f"Xem lại Quiz: {quiz.title}"[:500],"quiz",min(20,size),20,
-                "Quiz thực đã lưu cho tài liệu được chọn. Chưa có luồng nộp/chấm Quiz; xem lại nội dung để tự ôn.",today,
+            result.append(Candidate(f"quiz:{quiz.id}",f"Xem lại bài kiểm tra · {quiz.title}"[:500],"quiz",min(20,size),20,
+                "Ôn lại bộ câu hỏi đã lưu cho tài liệu đã chọn.",today,
                 document_id=quiz.document_id,quiz_id=quiz.id))
-    for document in documents:
+    if payload.goal:
+        result.extend(reading_lessons(db, user_id, documents, payload.goal, today))
+    for document in (() if payload.goal else documents):
         estimate = min(120,max(10,(document.page_count or 5)*2))
         start = completed_read[document.id]
         while start < estimate:

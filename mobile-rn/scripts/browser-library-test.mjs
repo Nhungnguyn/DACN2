@@ -58,7 +58,7 @@ const textExpression = "document.body.innerText";
 const waitText = text => until(async () => (await evaluate(textExpression))?.includes(text), `visible text: ${text}`);
 
 async function click(text) {
-  const clicked = await evaluate(`(() => { const el = [...document.querySelectorAll('[role="button"],button,a')].find(e => e.textContent.trim() === ${JSON.stringify(text)}); if (!el) return false; el.scrollIntoView({block:'center'}); el.click(); return true; })()`);
+  const clicked = await evaluate(`(() => { const el = [...document.querySelectorAll('[role="button"],[role="tab"],button,a')].find(e => e.getClientRects().length && !e.closest('[aria-hidden="true"]') && e.textContent.trim() === ${JSON.stringify(text)}); if (!el) return false; el.scrollIntoView({block:'center'}); el.click(); return true; })()`);
   assert.ok(clicked, `Missing clickable control: ${text}`);
   await sleep(150);
 }
@@ -120,7 +120,7 @@ try {
   console.log("PASS: real browser registration, protected home and profile");
   await screenshot("home-desktop.png");
   await sleep(3500);
-  await click("Môn học");
+  await send("Page.navigate", { url: origin + "/subjects" });
   await waitText("Một nơi gọn gàng cho từng môn bạn đang học.");
   console.log("PASS: expired access token refreshes automatically");
   const addLabel = await until(async () => evaluate(`(() => { const buttons=[...document.querySelectorAll('[role="button"],button')]; return buttons.some(e=>e.textContent.trim()==='+ Thêm môn học') ? '+ Thêm môn học' : buttons.some(e=>e.textContent.trim()==='Tạo môn học đầu tiên') ? 'Tạo môn học đầu tiên' : null; })()`), "create subject action");
@@ -160,9 +160,9 @@ try {
   await send("Page.reload");
   await waitText("Một nơi gọn gàng cho từng môn bạn đang học.");
   console.log("PASS: HttpOnly cookie restores session after reload");
-  const homeLink = await evaluate(`(() => { const el = [...document.querySelectorAll('a')].find(e => e.textContent.includes('Trang chủ')); if(!el) return false; el.click(); return true; })()`);
-  assert.ok(homeLink, "Home tab link missing");
+  await click("Trang chủ");
   await waitText("Chào Browser test student!");
+  await click("Cá nhân");await waitText("Lưu hồ sơ");
   await click("Đăng xuất");
   await waitText("Chào mừng trở lại");
   console.log("PASS: logout returns to login");
@@ -178,11 +178,12 @@ try {
     await click("Đăng nhập");
     await waitText("Chào Browser test student!");
     console.log("PASS: case-insensitive login opens protected home");
+    await click("Cá nhân");await waitText("Lưu hồ sơ");
     await send("Network.enable");
     await send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     await click("Đăng xuất");
     await waitText("Không thể kết nối FastAPI.");
-    assert.ok((await evaluate(textExpression)).includes("Chào Browser test student!"), "Failed logout must keep session for retry");
+    assert.ok((await evaluate(textExpression)).includes("Lưu hồ sơ"), "Failed logout must keep session for retry");
     await send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     await click("Đăng xuất");
     await waitText("Chào mừng trở lại");

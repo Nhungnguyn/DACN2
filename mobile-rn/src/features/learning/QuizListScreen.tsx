@@ -12,7 +12,7 @@ export default function QuizListScreen(){
   const {id}=useLocalSearchParams<{id:string}>();
   const {runAuthenticated}=useAuth();
   const quizzes=useRemoteList(useCallback((offset:number)=>runAuthenticated(token=>learningApi.quizzes(token,id,offset)),[id,runAuthenticated]),50);
-  return <StudyScreen><BackLink/><Heading title="Quiz theo tài liệu" subtitle="Tự tạo hoặc dùng AI đề xuất, làm bài và xem lại kết quả đã lưu."/>
+  return <StudyScreen><BackLink/><Heading title="Bài kiểm tra theo tài liệu" subtitle="Tự tạo hoặc dùng AI đề xuất, làm bài và xem lại kết quả đã lưu."/>
     <PrimaryButton label="+ Tạo bộ đề / đề xuất AI" onPress={()=>router.push({pathname:"/learning/create-quiz",params:{documentId:id}})}/>
     <RemoteState loading={quizzes.loading} error={quizzes.error} empty={!quizzes.data.length?"Chưa có bộ đề cho tài liệu này.":undefined} onRetry={()=>void quizzes.reload()}/>
     {quizzes.data.map(quiz=><View key={quiz.id} style={ui.card}><Text style={ui.cardTitle}>{quiz.title}</Text><Text style={ui.muted}>{quiz.question_count} câu · {new Date(quiz.created_at).toLocaleString()}</Text>

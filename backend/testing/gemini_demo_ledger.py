@@ -38,9 +38,10 @@ class DemoMinuteLimit(AIProviderError):
 
 
 class DemoLedger:
-    def __init__(self, path: Path, profile: str, *, initialize: bool = False, limits=None):
+    def __init__(self, path: Path, profile: str, *, initialize: bool = False, limits=None, operation_limits=None):
         self.path = path.resolve()
         self.limits = dict(LIMITS if limits is None else limits)
+        self.operation_limits = operation_limits
         self.session_ended = Event()
         self.deadline = None
         if initialize:
@@ -52,6 +53,8 @@ class DemoLedger:
                     CREATE TABLE operations (digest TEXT PRIMARY KEY, blocked_until REAL NOT NULL);
                 """)
                 db.execute("INSERT INTO approval VALUES (?, '')", (profile,))
+                if self.operation_limits is not None:
+                    db.execute("CREATE TABLE operation_calls (operation TEXT NOT NULL, kind TEXT NOT NULL)")
         with self.connection() as db:
             if db.execute("SELECT profile FROM approval").fetchall() != [(profile,)]:
                 raise ValueError("Demo ledger does not match the approved scope")
@@ -75,8 +78,18 @@ class DemoLedger:
         with self.connection() as db:
             totals = dict(db.execute("SELECT kind, count(*) FROM calls GROUP BY kind"))
             reason = db.execute("SELECT halted FROM approval").fetchone()[0]
-        return {"limits": self.limits, "remaining": {kind: cap - totals.get(kind, 0) for kind, cap in self.limits.items()},
+            if self.operation_limits is not None:
+                used_operations = {(op, kind): count for op, kind, count in db.execute(
+                    "SELECT operation, kind, count(*) FROM operation_calls GROUP BY operation, kind")}
+            else:
+                used_operations = None
+        result = {"limits": self.limits, "remaining": {kind: cap - totals.get(kind, 0) for kind, cap in self.limits.items()},
                 "halted": bool(reason), "reason": reason, "retry": False}
+        if used_operations is not None:
+            result["operation_remaining"] = {op: {kind: cap - used_operations.get((op, kind), 0)
+                                                    for kind, cap in kinds.items()}
+                                             for op, kinds in self.operation_limits.items()}
+        return result
 
     def claim(self, fingerprint):
         now = time.time()
@@ -110,6 +123,14 @@ class DemoLedger:
                 raise AIProviderError("Đã hết ngân sách Gemini DEMO cho loại yêu cầu này.", status_code=429)
             if recent >= RPM[kind] or recent_size + size > BYTES_PER_MINUTE[kind]:
                 raise DemoMinuteLimit((oldest + 60 - now) if oldest is not None else 60)
+            if self.operation_limits is not None:
+                active = ACTIVE_OPERATION.get()
+                name = active.name if active else ""
+                cap = self.operation_limits.get(name, {}).get(kind, 0)
+                used = db.execute("SELECT count(*) FROM operation_calls WHERE operation=? AND kind=?", (name, kind)).fetchone()[0]
+                if used >= cap:
+                    raise AIProviderError("Đã hết ngân sách Gemini cho thao tác này.", status_code=429)
+                db.execute("INSERT INTO operation_calls VALUES (?, ?)", (name, kind))
             db.execute("INSERT INTO calls VALUES (?, ?, ?)", (kind, now, size))
 
     def halt(self, reason):
@@ -118,6 +139,12 @@ class DemoLedger:
 
 
 class DemoTransport(BudgetTransport):
+    def record_provider_error(self, status_code):
+        if getattr(self.budget, "operation_limits", None) is not None:
+            self.budget.halt(f"provider_http_{status_code}")
+        else:
+            super().record_provider_error(status_code)
+
     def reserve(self, request, kind):
         operation = ACTIVE_OPERATION.get()
         if operation is None or kind not in PROVIDER_OPERATIONS[operation.name]:

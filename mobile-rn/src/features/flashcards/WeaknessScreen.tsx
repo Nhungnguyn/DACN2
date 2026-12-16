@@ -24,7 +24,7 @@ function Weaknesses() {
     <RemoteState loading={stats.loading} error={stats.error} onRetry={() => void stats.reload()} />
     {!stats.loading && !stats.error && stats.data ? <>
       <View style={ui.card}><Text style={ui.cardTitle}>{stats.data.attempt_count} lượt làm đã lưu</Text><Text style={ui.muted}>{stats.data.total_correct} câu đúng · {stats.data.total_incorrect} câu sai</Text></View>
-      {!stats.data.attempt_count ? <Text style={ui.muted}>Chưa có kết quả trắc nghiệm để phân tích. Bạn vẫn ôn Flashcard thủ công được.</Text> : null}
+      {!stats.data.attempt_count ? <Text style={ui.muted}>Chưa có kết quả trắc nghiệm để phân tích. Bạn vẫn ôn thẻ ghi nhớ thủ công được.</Text> : null}
       {stats.data.attempts_without_details ? <Text style={ui.muted}>{stats.data.attempts_without_details} lượt trong mẫu thiếu chi tiết đáp án hợp lệ.</Text> : null}
       {stats.data.groups.map(group => <View key={`${group.document_id}-${group.source_page}`} style={ui.card}>
         <Text style={ui.eyebrow}>{group.subject_name}</Text>

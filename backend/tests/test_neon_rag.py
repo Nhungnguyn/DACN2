@@ -82,6 +82,37 @@ def test_no_evidence_does_not_call_chat_provider(rag_client, monkeypatch):
     assert result.json()["citations"] == []
 
 
+def test_subject_chat_uses_two_postgres_pdfs_and_excludes_other_subject(rag_client, monkeypatch):
+    client, _, first, subject_id = rag_client
+    other_subject = subject(client, "Outside subject")["id"]
+
+    def upload(destination, filename):
+        response = client.post(f"/subjects/{destination}/documents", files={"file": (filename, pdf_bytes(), "application/pdf")})
+        assert response.status_code == 201, response.text
+        document_id = response.json()["id"]
+        assert client.post(f"/documents/{document_id}/index").status_code == 200
+        return document_id
+
+    second = upload(subject_id, "second.pdf")
+    outside = upload(other_subject, "outside.pdf")
+    assert client.post(f"/documents/{first}/index").status_code == 200
+    monkeypatch.setattr(settings, "rag_top_k", 8)
+    candidates = {}
+
+    def completion(messages):
+        sources = json.loads(messages[1]["content"])["sources"]
+        candidates.update({source["id"]: source for source in sources})
+        return json.dumps({"answer": "Thông tin được tìm thấy trong cả hai nguồn.", "citations": list(candidates)})
+
+    monkeypatch.setattr(rag_chat, "complete_chat", completion)
+    response = client.post("/chat/ask", json={"question": "Đối chiếu hai tài liệu của môn.", "subject_id": subject_id})
+    assert response.status_code == 200, response.text
+    cited = {cite["document_id"] for cite in response.json()["citations"]}
+    assert cited == {first, second}
+    assert outside not in cited
+    assert client.get(f"/chat/conversations/{response.json()['conversation_id']}").json()["messages"][-1]["sources"] == response.json()["citations"]
+
+
 def test_provider_failure_does_not_save_incomplete_turn(rag_client, monkeypatch):
     client, db, did, _ = rag_client
     assert client.post(f"/documents/{did}/index").status_code == 200
