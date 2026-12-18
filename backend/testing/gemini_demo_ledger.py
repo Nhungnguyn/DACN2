@@ -20,8 +20,8 @@ BYTES_PER_CALL = {"chat": 65536, "embedding": 16384}
 BYTES_PER_MINUTE = {"chat": 196608, "embedding": 24576}
 OUTPUT_TOKENS = 8192
 ACTIVE_OPERATION = ContextVar("gemini_demo_operation", default=None)
-PROVIDER_OPERATIONS = {"ask": {"chat", "embedding"}, "index": {"embedding"},
-                       "advance": {"chat"}, "suggest": {"chat"}}
+PROVIDER_OPERATIONS = {"ask": {"chat", "embedding"}, "ask_lexical": {"chat"},
+                       "index": {"embedding"}, "advance": {"chat"}, "suggest": {"chat"}}
 
 
 @dataclass

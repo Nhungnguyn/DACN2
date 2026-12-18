@@ -18,6 +18,7 @@ from app.services.vector_retrieval import (
     RetrievalScope,
     RetrievedChunk,
     retrieval_statement,
+    retrieve_relevant_chunks_lexically,
 )
 
 
@@ -163,6 +164,39 @@ def test_vector_retrieval_can_be_limited_to_lesson_source_pages():
     assert "document_chunks.page_start >=" in sql
     assert "document_chunks.page_end <=" in sql
     assert " OR " in sql
+
+
+def test_lexical_retrieval_finds_relevant_stored_chunks_without_embedding(monkeypatch):
+    monkeypatch.setattr(settings, "rag_top_k", 2)
+    owner_id, document_id = uuid4(), uuid4()
+    rows = [
+        SimpleNamespace(id=uuid4(), document_id=document_id, title="Toán",
+            page_start=1, page_end=1, text="Hình tròn có nhiều tính chất.", chunk_index=0),
+        SimpleNamespace(id=uuid4(), document_id=document_id, title="Toán",
+            page_start=2, page_end=2, text="Công thức chu vi hình tròn: C = 2πr.", chunk_index=1),
+        SimpleNamespace(id=uuid4(), document_id=document_id, title="Toán",
+            page_start=3, page_end=3, text="Công thức diện tích hình tròn: S = πr².", chunk_index=2),
+    ]
+
+    class Database:
+        def execute(self, statement):
+            compiled = statement.compile(dialect=postgresql.dialect())
+            sql = str(compiled)
+            assert "ILIKE" in sql and "document_chunks.user_id" in sql
+            assert "documents.user_id" in sql and "documents.status" in sql
+            assert "document_chunks.embedding" not in sql
+            assert owner_id in compiled.params.values()
+            assert document_id in compiled.params.values()
+            return SimpleNamespace(all=lambda: rows)
+
+    result = retrieve_relevant_chunks_lexically(
+        Database(),
+        user_id=owner_id,
+        scope=RetrievalScope("document", document_id),
+        question="Hãy tìm công thức diện tích hình tròn",
+    )
+    assert len(result) == 2
+    assert result[0].text == rows[2].text
 
 
 def test_prompt_treats_pdf_as_untrusted_and_discards_forged_citations(monkeypatch):

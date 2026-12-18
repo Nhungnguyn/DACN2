@@ -77,16 +77,17 @@ export default function HomeScreen() {
     <BannerButton label="Tạo lộ trình học tập" onPress={() => router.push("/study/new")} />
     </View> : null;
   const todayCard = plan && !completed ? <View style={styles.section}>
-        <SectionHeading title="Bài học hôm nay" />
+        <SectionHeading title="Bài học hôm nay" action="Xem tất cả" onPress={() => openPlan(plan.id)} />
         <RemoteState loading={agenda.loading && !schedule} error={agenda.error} onRetry={() => void agenda.reload()} />
         <View style={[ui.card, styles.todayCard]}>
         {!agenda.error && next ? <>
-          <View style={styles.lessonLine}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Tiếp tục học" onPress={() => openTask(next.id)} style={styles.lessonLine}>
             <View style={ui.iconTile}><AppIcon name="book" /></View>
             <View style={styles.listText}><Text style={ui.cardTitle}>{next.title}</Text>
               <Text style={ui.caption}>{next.subject_name} · {next.duration_minutes} phút</Text></View>
-          </View>
-          <PrimaryButton label="Tiếp tục học" onPress={() => openTask(next.id)} />
+            <View style={styles.lessonAction}><View style={styles.play}><AppIcon name="play" color={colors.surface} /></View>
+              <Text style={styles.lessonActionText}>Tiếp tục học</Text></View>
+          </Pressable>
         </> : !agenda.error && schedule ? <>
           <Text style={ui.muted}>{schedule.tasks.length ? "Bạn đã hoàn thành bài trong lịch hôm nay." : "Hôm nay chưa có bài học trong lịch này."}</Text>
           {remaining ? <>
@@ -106,6 +107,7 @@ export default function HomeScreen() {
       </View> : null;
   const planCard = plan ? <View style={[ui.card, styles.onboarding]}>
     <View style={styles.bannerOrb} pointerEvents="none" />
+    <View style={styles.bannerHalo} pointerEvents="none" />
     <View style={styles.planHeading}>
       <View style={styles.listText}>
         <Text style={styles.bannerCaption}>{completed ? "Đã hoàn thành lộ trình" : plan.days_remaining > 0 ? "Lộ trình đang học" : "Đã đến hạn thi"}</Text>
@@ -137,6 +139,7 @@ export default function HomeScreen() {
   const actions = <View style={styles.toolsSection}>
     <SectionHeading title="Tính năng nổi bật" />
     <View style={styles.shortcuts}>
+      <Shortcut label={plan ? "Lộ trình của bạn" : "Lập lộ trình"} icon="target" onPress={() => plan ? openPlan(plan.id) : router.push("/study/new")} />
       <Shortcut label="Gia sư AI" icon="chat" blue onPress={() => router.push("/(tabs)/chat")} />
       <Shortcut label="Bài kiểm tra" actionLabel={quizSource ? "Tạo đề từ PDF" : "Chọn PDF để tạo đề"} icon="file"
         onPress={() => quizSource ? openQuiz(quizSource) : setSelectingPdf(true)} />
@@ -196,12 +199,13 @@ export default function HomeScreen() {
   return <StudyScreen>
     <View style={styles.hero}>
       <View style={styles.heroOrb} pointerEvents="none" />
+      <View style={styles.heroHalo} pointerEvents="none" />
       <View style={styles.heroCopy}>
         <Text accessibilityRole="header" accessibilityLabel={greeting} numberOfLines={3}
           style={[ui.title, compact && styles.compactTitle]}>{greeting}</Text>
         <Text style={ui.muted}>Cùng StudyAI chinh phục mọi kỳ thi nhé!</Text>
       </View>
-      <StudyMascot size={desktop ? 144 : compact ? 92 : 106} />
+      <StudyMascot size={desktop ? 154 : compact ? 99 : 112} />
     </View>
     <RemoteState loading={overview.loading && !overview.data} error={overview.error} onRetry={() => void overview.reload()} />
     <RemoteState loading={study.loading && !study.data && hasDocuments} error={study.error} onRetry={() => void study.reload()} />
@@ -226,9 +230,9 @@ export default function HomeScreen() {
       {welcomeCard}
       {createCard}
       {planCard}
-      {todayCard}
       {completedActions}
       {actions}
+      {todayCard}
       {reviewSection}
       {subjectsSection}
       {documentsSection}
@@ -257,16 +261,18 @@ function Shortcut({ label, actionLabel, icon, blue, onPress }: { label: string; 
 
 const styles = StyleSheet.create({
   compactTitle: { fontSize: 24, lineHeight: 30 },
-  hero: { backgroundColor: colors.primarySoft, borderRadius: 20, padding: 14, minHeight: 116, flexDirection: "row",
+  hero: { backgroundColor: "#DDF5EF", borderRadius: 24, padding: 15, minHeight: 122, flexDirection: "row",
     alignItems: "center", justifyContent: "space-between", overflow: "hidden", gap: 6 },
   heroCopy: { flex: 1, minWidth: 0, gap: 4 },
-  heroOrb: { position: "absolute", width: 190, height: 190, borderRadius: 95, right: -43, bottom: -87, backgroundColor: "#C7EFE5" },
-  onboarding: { backgroundColor: colors.primary, padding: 14, borderWidth: 0, gap: 7, overflow: "hidden" },
+  heroOrb: { position: "absolute", width: 224, height: 224, borderRadius: 112, right: -41, bottom: -120, backgroundColor: "#C2EBDE" },
+  heroHalo: { position: "absolute", width: 152, height: 152, borderRadius: 76, right: 42, top: -111, backgroundColor: "#F4FFFB" },
+  onboarding: { backgroundColor: colors.primary, padding: 15, borderRadius: 20, borderWidth: 0, gap: 8, overflow: "hidden" },
   bannerOrb: { position: "absolute", width: 208, height: 208, borderRadius: 104, right: -75, top: -63, backgroundColor: "#118672" },
+  bannerHalo: { position: "absolute", width: 100, height: 100, borderRadius: 50, borderWidth: 1, borderColor: "#A7EEDD55", right: -9, bottom: -56 },
   bannerTitle: { color: colors.surface, fontSize: 20, lineHeight: 25, fontWeight: "700" },
   bannerCaption: { color: "#E1F9F2", fontSize: 13, lineHeight: 19 },
   bannerProgress: { gap: 3 },
-  bannerButton: { alignSelf: "flex-start", borderRadius: 24, backgroundColor: colors.surface, minHeight: 44, justifyContent: "center", paddingHorizontal: 16 },
+  bannerButton: { alignSelf: "flex-start", borderRadius: 24, backgroundColor: colors.surface, minHeight: 44, justifyContent: "center", paddingHorizontal: 14 },
   planHeading: { flexDirection: "row", gap: 12, alignItems: "center" },
   calendarTile: { height: 51, width: 51, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent },
   desktopColumns: { flexDirection: "row", alignItems: "flex-start", gap: 24 },
@@ -275,13 +281,16 @@ const styles = StyleSheet.create({
   section: { gap: 16 },
   mobileReviews: { gap: 16 },
   recentRows: { gap: 10 },
-  todayCard: { backgroundColor: colors.mintTint, padding: 12 },
-  lessonLine: { flexDirection: "row", gap: 10, alignItems: "center" },
+  todayCard: { backgroundColor: colors.surface, padding: 10 },
+  lessonLine: { flexDirection: "row", gap: 10, alignItems: "center", minHeight: 48 },
+  play: { width: 33, height: 33, borderRadius: 17, backgroundColor: colors.primary, justifyContent: "center", alignItems: "center" },
+  lessonAction: { alignItems: "center", gap: 2 },
+  lessonActionText: { color: colors.primaryDark, fontSize: 11, fontWeight: "700" },
   shortcuts: { flexDirection: "row", gap: 8 },
-  toolsSection: { gap: 8 },
-  shortcut: { flex: 1, minWidth: 0, alignItems: "center", paddingVertical: 8, paddingHorizontal: 4, gap: 4, borderRadius: 15 },
-  shortcutIcon: { backgroundColor: colors.primarySoft, width: 34, height: 34, borderRadius: 10, alignItems: "center", justifyContent: "center" },
-  shortcutText: { textAlign: "center", color: colors.text, fontSize: 12, lineHeight: 16, fontWeight: "600" },
+  toolsSection: { gap: 10 },
+  shortcut: { flex: 1, minWidth: 0, minHeight: 92, justifyContent: "center", alignItems: "center", paddingVertical: 9, paddingHorizontal: 4, gap: 6, borderRadius: 16 },
+  shortcutIcon: { backgroundColor: colors.primarySoft, width: 37, height: 37, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  shortcutText: { textAlign: "center", color: colors.text, fontSize: 12, lineHeight: 16, fontWeight: "700" },
   listCard: { flexDirection: "row", alignItems: "center", padding: 12, gap: 10, minHeight: 64 },
   listText: { flex: 1, minWidth: 0, gap: 3 },
   pressed: { backgroundColor: colors.primarySoft },

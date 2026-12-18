@@ -10,7 +10,7 @@ const {documentState,friendlyError}=await import(`data:text/javascript;base64,${
 test('text extraction alone never claims a document is prepared for AI',()=>{
   for(const embedded_chunk_count of [0,1]){
     const state=documentState({status:'ready',chunk_count:2,embedded_chunk_count});
-    assert.equal(state.tone,'neutral');assert.match(state.label,/Chưa chuẩn bị/);
+    assert.equal(state.tone,'neutral');assert.match(state.label,/Đã trích xuất/);assert.match(state.label,/Embedding chưa đầy đủ/);
   }
 });
 test('all stored chunks prepared does not claim the AI service is enabled',()=>{
@@ -34,13 +34,14 @@ test('technical setup details are not exposed in student-facing remote errors',(
 });
 
 test('quota, timeout and missing files give guidance without encouraging repeated AI calls',()=>{
-  assert.match(friendlyError('RESOURCE_EXHAUSTED quota'),/không bấm gửi lại/);
+  assert.match(friendlyError('RESOURCE_EXHAUSTED quota'),/không bấm gửi lại/i);
   assert.match(friendlyError('Request timeout'),/kết quả đã lưu/);
   assert.match(friendlyError('File PDF không còn trong bộ lưu trữ.'),/lịch sử cũ vẫn được giữ/);
 });
 
 test('friendly quota guidance preserves the Quiz request id for backend log correlation',()=>{
   const error=friendlyError('Gemini đang giới hạn quota. Chưa tạo câu hỏi. Mã kiểm tra 0123456789abcdef0123456789abcdef.');
-  assert.match(error,/không bấm gửi lại/);
+  assert.match(error,/không bấm gửi lại/i);
+  assert.match(error,/Gemini đang giới hạn quota/);
   assert.match(error,/Mã kiểm tra 0123456789abcdef0123456789abcdef/);
 });

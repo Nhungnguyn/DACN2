@@ -195,14 +195,19 @@ def test_demo_api_scope_citations_summary_and_quiz_via_sdk_mock(tmp_path, monkey
             assert client.post("/chat/ask", json={"subject_id": subject, "question": "Scope?"}).status_code == 403
             assert not wire
 
-            query = {"document_id": document, "question": "What is in this PDF?"}
-            assert client.post("/chat/ask", json=query).status_code == 409
+            query = {"document_id": document, "question": "What facts are approved?"}
+            partial_answer = client.post("/chat/ask", json=query)
+            assert partial_answer.status_code == 200, partial_answer.text
+            assert partial_answer.json()["citations"][0]["page_start"] == 1
+            partial_context = json.loads(wire[0]["contents"][-1]["parts"][0]["text"])["sources"]
+            assert partial_context and "Approved PDF facts." in partial_context[0]["text"]
+            assert "requests" not in wire[0]
             indexed = client.post(f"/documents/{document}/index")
             assert indexed.status_code == 200, indexed.text
             assert indexed.json()["embedded_chunk_count"] == 1
             second_batch = client.post(f"/documents/{document}/index")
             assert second_batch.status_code == 200 and second_batch.json()["embedded_chunk_count"] == 2
-            answer = client.post("/chat/ask", json=query)
+            answer = client.post("/chat/ask", json={"document_id": document, "question": "Name one fact in this PDF."})
             assert answer.status_code == 200, answer.text
             assert answer.json()["citations"][0]["page_start"] == 1
             assert client.post("/chat/ask", json=query).status_code == 409
@@ -224,8 +229,8 @@ def test_demo_api_scope_citations_summary_and_quiz_via_sdk_mock(tmp_path, monkey
                 assert quiz.status_code == 200, quiz.text
                 assert len(quiz.json()["questions"]) == count
                 assert all(q["source_page"] == 1 and len(q["options"]) == 4 for q in quiz.json()["questions"])
-            assert len(wire) == 10
-            assert ledger.status()["remaining"] == {"chat": LIMITS["chat"] - 6, "embedding": LIMITS["embedding"] - 4}
+            assert len(wire) == 11
+            assert ledger.status()["remaining"] == {"chat": LIMITS["chat"] - 7, "embedding": LIMITS["embedding"] - 4}
 
 
 def test_quiz_pilot_rejects_other_ai_operations_and_unapproved_range(tmp_path):

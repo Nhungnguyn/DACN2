@@ -138,6 +138,7 @@ def test_synthetic_pdf_gate_and_test_routes_keep_jwt_and_reject_other_ai(tmp_pat
     with pytest.raises(ValueError):
         guard.synthetic_pdf(Path(__file__))
     with local_test_app(tmp_path / 'app') as app:
+        web_origin = settings.cors_origins[0]
         budget = guard.Budget(tmp_path / 'budget.sqlite', 'profile')
         from app.core import database
         # Install before the app receives its first request.
@@ -156,7 +157,11 @@ def test_synthetic_pdf_gate_and_test_routes_keep_jwt_and_reject_other_ai(tmp_pat
         assert client.post(f"/documents/{doc['id']}/index").status_code == 200
         assert client.post('/chat/ask', json={'document_id':doc['id'],'question':guard.QUESTION}).status_code == 200
         assert client.post('/chat/ask', json={'subject_id':subject['id'],'question':guard.QUESTION}).status_code == 403
-        assert client.post('/chat/ask', json={'document_id':doc['id'],'question':'Other question'}).status_code == 403
+        rejected = client.post('/chat/ask', json={'document_id':doc['id'],'question':'Other question'},
+                               headers={'Origin': web_origin})
+        assert rejected.status_code == 403
+        assert rejected.headers['Access-Control-Allow-Origin'] == web_origin
+        assert rejected.headers['Access-Control-Allow-Credentials'] == 'true'
         assert client.post(f"/documents/{doc['id']}/quiz-suggestions",json={'count':5}).status_code == 403
         other = client.post(f"/subjects/{subject['id']}/documents",files={'file':('other.pdf',pdf_bytes('Unapproved text'),'application/pdf')}).json()
         assert client.post(f"/documents/{other['id']}/index").status_code == 403
@@ -173,6 +178,36 @@ def test_runner_refuses_unbounded_ai_before_any_database_connection(monkeypatch)
     monkeypatch.setattr(settings, 'ai_enabled', False)
     monkeypatch.setattr('sys.argv', ['run_test_backend.py','--enable-gemini'])
     assert runner.main() == 2
+
+
+def test_local_gemini_serves_normal_routes_without_the_fixture_guard(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+    from app.core import database
+    from scripts import run_test_backend as runner
+
+    monkeypatch.setattr(settings, 'ai_enabled', False)
+    monkeypatch.setattr(settings, 'ai_provider', 'mock')
+    monkeypatch.setattr(settings, 'gemini_api_key', 'unused-fixture-key')
+    monkeypatch.setattr(settings, 'storage_dir', settings.storage_dir)
+    monkeypatch.setattr(settings, 'jwt_secret_key', settings.jwt_secret_key)
+    monkeypatch.setattr(database, 'engine', database.engine)
+    monkeypatch.setattr(runner, 'BACKEND', tmp_path)
+    monkeypatch.setattr(runner, 'TEST_ROOT', tmp_path / 'manual')
+    monkeypatch.setattr(runner, 'create_test_engine', lambda: create_engine('sqlite://'))
+    monkeypatch.setattr(runner, 'assert_supported_test_schema', lambda *_, **__: None)
+
+    def check_server(app, **kwargs):
+        assert kwargs['host'] == '127.0.0.1'
+        assert settings.ai_configured
+        assert settings.ai_enabled and settings.ai_provider == 'gemini'
+        with TestClient(app) as client:
+            assert client.get('/test/synthetic.pdf').status_code == 404
+            assert client.post('/chat/ask', json={}).status_code == 401
+
+    monkeypatch.setattr(runner.uvicorn, 'run', check_server)
+    monkeypatch.setattr('sys.argv', ['run_test_backend.py', '--local-gemini'])
+    assert runner.main() == 0
+    assert not settings.ai_enabled and settings.ai_provider == 'mock'
 
 
 def test_read_only_status_does_not_initialize_a_budget(tmp_path):

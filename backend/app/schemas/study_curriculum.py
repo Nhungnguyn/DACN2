@@ -45,9 +45,14 @@ class TopicReduction(Input):
     topics: list[TopicEvidence] = Field(min_length=1, max_length=MAX_REDUCE_TOPICS)
 
 
-class LessonContent(Input):
+class LessonIdentity(Input):
     title: str = Field(min_length=1, max_length=120)
     kind: Literal["foundation", "core", "review"]
+    source_refs: list[Reference] = Field(min_length=1, max_length=16)
+    requires: list[Reference] = Field(max_length=4)
+
+
+class LessonContent(LessonIdentity):
     objective: str = Field(min_length=1, max_length=350)
     explanation: str = Field(min_length=1, max_length=1400)
     concepts: list[str] = Field(min_length=1, max_length=5)
@@ -55,8 +60,41 @@ class LessonContent(Input):
     takeaway: str = Field(min_length=1, max_length=340)
     check_question: str = Field(min_length=1, max_length=220)
     check_answer: str = Field(min_length=1, max_length=380)
-    source_refs: list[Reference] = Field(min_length=1, max_length=16)
-    requires: list[Reference] = Field(max_length=4)
+
+
+class LessonBlock(Input):
+    type: Literal["heading", "paragraph", "list", "formula", "code", "table", "example",
+                  "comparison", "timeline", "question", "summary", "source_reference"]
+    text: str | None = Field(default=None, min_length=1, max_length=2400)
+    items: list[Annotated[str, Field(min_length=1, max_length=350)]] = Field(default_factory=list, max_length=10)
+    rows: list[list[Annotated[str, Field(min_length=1, max_length=240)]]] = Field(default_factory=list, max_length=12)
+    refs: list[Reference] = Field(default_factory=list, max_length=4)
+    language: str | None = Field(default=None, min_length=1, max_length=40)
+    answer: str | None = Field(default=None, min_length=1, max_length=380)
+    origin: Literal["pdf", "ai"] | None = None
+
+    @model_validator(mode="after")
+    def valid_shape(self):
+        if self.type in {"table", "comparison"}:
+            if len(self.rows) < 2 or not 2 <= len(self.rows[0]) <= 5 or any(len(row) != len(self.rows[0]) for row in self.rows):
+                raise ValueError("Bảng cần hàng tiêu đề và dữ liệu có cùng số cột.")
+        elif self.rows:
+            raise ValueError("Chỉ bảng hoặc so sánh được chứa hàng dữ liệu.")
+        if (self.type in {"list", "timeline"}) != bool(self.items):
+            raise ValueError("Danh sách và dòng thời gian cần các mục nội dung.")
+        if self.type not in {"table", "comparison", "list", "timeline", "source_reference"} and not (self.text or "").strip():
+            raise ValueError("Khối này cần văn bản.")
+        if any(not item.strip() for item in self.items) or any(not cell.strip() for row in self.rows for cell in row):
+            raise ValueError("Không chấp nhận hàng hoặc mục trống.")
+        if self.language and self.type != "code" or self.answer and self.type != "question":
+            raise ValueError("Thuộc tính không phù hợp loại khối.")
+        if (self.type == "example") != (self.origin is not None):
+            raise ValueError("Ví dụ cần ghi rõ xuất xứ.")
+        if self.type != "heading" and self.origin != "ai" and not self.refs:
+            raise ValueError("Khối nội dung cần nguồn PDF.")
+        if self.origin == "ai" and self.refs:
+            raise ValueError("Ví dụ tự tạo không được gán trích dẫn PDF.")
+        return self
 
 
 class LessonEvidence(Input):
@@ -80,6 +118,16 @@ class GroundedLessonsOutput(Input):
     lessons: list[GroundedLesson] = Field(min_length=1, max_length=16)
 
 
+class DynamicGroundedLesson(LessonIdentity):
+    blocks: list[LessonBlock] = Field(min_length=1, max_length=14)
+    evidence: list[GroundedEvidence] = Field(min_length=1, max_length=4)
+    topic_refs: list[Reference] = Field(min_length=1, max_length=4)
+
+
+class DynamicLessonsOutput(Input):
+    lessons: list[DynamicGroundedLesson] = Field(min_length=1, max_length=16)
+
+
 class SinglePassTopic(Input):
     title: str = Field(min_length=1, max_length=120)
     summary: str = Field(min_length=1, max_length=500)
@@ -93,7 +141,19 @@ class SourcePage(Input):
     page_end: int
 
 
-class LessonView(LessonContent):
+class DynamicSingleOutput(DynamicLessonsOutput):
+    topics: list[SinglePassTopic] = Field(min_length=1, max_length=16)
+
+
+class LessonView(LessonIdentity):
+    objective: str | None = None
+    explanation: str | None = None
+    concepts: list[str] = Field(default_factory=list)
+    example: str | None = None
+    takeaway: str | None = None
+    check_question: str | None = None
+    check_answer: str | None = None
+    blocks: list[LessonBlock] = Field(default_factory=list)
     sources: list[SourcePage]
     evidence: list[LessonEvidence] = Field(default_factory=list)
     topic_refs: list[Reference] = Field(default_factory=list)
@@ -109,6 +169,11 @@ class LessonPrerequisite(Input):
 
 class LessonDetail(LessonView):
     prerequisites: list[LessonPrerequisite]
+    requires_quiz: bool = False
+    quiz_attempts: int = 0
+    quiz_correct: int = 0
+    quiz_answered: int = 0
+    review_needed: bool = False
 
 
 class DraftLessonView(LessonView):

@@ -6,6 +6,8 @@ import pytest
 
 from app.services.curriculum_validation import CurriculumValidationError, study_pages, validate_lessons, verify_topics
 from testing.curriculum_fixture import lesson_fixture, topic_fixture
+from testing.pdf_fixture import pdf_bytes
+from app.services.pdf_processing import extract_pdf, prepare_chunks
 
 
 @pytest.fixture
@@ -35,6 +37,51 @@ def test_topics_cover_knowledge_without_requiring_every_page(workbook):
     result, report = validate_lessons(json.dumps(raw), material, material, topics=topics)
     assert report.valid_lessons == [1, 2] and not report.issues
     assert [lesson["sources"][0]["page_start"] for lesson in result] == [3, 5]
+
+
+def test_continued_contents_page_is_auxiliary_but_a_single_leader_does_not_exclude_a_lesson():
+    source = {"page_start": 7, "page_end": 7}
+    outline = source | {"text": "3.1 Introduction .............. 12 3.2 Design .............. 14 3.3 System architecture .............. 15"}
+    chapter = source | {"text": "Exercise .............. 12. The system verifies permission before opening a document. "}
+    assert study_pages([outline]) == set()
+    assert study_pages([chapter]) == {7}
+
+
+@pytest.mark.parametrize("topic,pdf_text,blocks,types", [
+    ("Circle area", "Circle area formula: A = pi * r^2. The radius determines the circle area.", [
+        {"type": "formula", "text": "A = pi * r^2", "refs": [1]},
+        {"type": "paragraph", "text": "The radius determines the circle area.", "refs": [1]},
+    ], ["formula", "paragraph"]),
+    ("Python loop", "Python loop syntax: for item in values: print(item). A loop visits each item in order.", [
+        {"type": "heading", "text": "Python loop"},
+        {"type": "code", "language": "Python", "text": "for item in values:\n    print(item)", "refs": [1]},
+        {"type": "list", "items": ["A loop visits each item in order."], "refs": [1]},
+    ], ["heading", "code", "list"]),
+    ("Independence timeline", "Independence timeline: The declaration was signed in 1776. The treaty was signed in 1783.", [
+        {"type": "timeline", "items": ["1776: declaration signed", "1783: treaty signed"], "refs": [1]},
+        {"type": "summary", "text": "The independence timeline runs from the declaration to the treaty.", "refs": [1]},
+        {"type": "example", "origin": "ai", "text": "Imagine a classroom timeline with one marker for each milestone."},
+    ], ["timeline", "summary", "example"]),
+])
+def test_dynamic_lesson_varies_by_extracted_pdf_and_keeps_verified_sources(tmp_path, topic, pdf_text, blocks, types):
+    path = tmp_path / "study.pdf"
+    path.write_bytes(pdf_bytes(pdf_text))
+    extracted = extract_pdf(path, max_pages=2, timeout=20)
+    chunk, = prepare_chunks(extracted["pages"])
+    source = chunk | {"ref": 1, "chunk_id": str(uuid4()), "document_id": str(uuid4())}
+    evidence = {"ref": 1, "page_start": 1, "page_end": 1, "quote": source["text"][:70]}
+    output = {"topics": [{"title": topic, "summary": topic, "concepts": [topic], "evidence": [evidence]}],
+              "lessons": [{"title": topic, "kind": "core", "source_refs": [1], "topic_refs": [1],
+                           "requires": [], "evidence": [evidence], "blocks": blocks}]}
+    lessons, _ = validate_lessons(json.dumps(output), [source], [source], dynamic=True)
+    assert [block["type"] for block in lessons[0]["blocks"]] == types
+    assert lessons[0]["sources"] == [{"document_id": source["document_id"], "page_start": 1, "page_end": 1}]
+    assert "objective" not in lessons[0]
+    forged = deepcopy(output)
+    forged["lessons"][0]["blocks"].append({"type": "formula", "text": "invented = 12345", "refs": [1]})
+    with pytest.raises(CurriculumValidationError) as error:
+        validate_lessons(json.dumps(forged), [source], [source], dynamic=True)
+    assert any(issue.code == "source_mismatch" and issue.field == "blocks" for issue in error.value.report.issues)
 
 
 @pytest.mark.parametrize("case,code", [

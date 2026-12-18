@@ -25,11 +25,12 @@ def test_real_http_auth_pdf_summary_quiz_flashcards_planner_and_restart(tmp_path
         doc=document.json();did=doc["id"]
         assert doc["status"]=="ready" and doc["chunk_count"]>0
         assert client.get(f"/documents/{did}/file").content==raw
-        assert client.post(f"/documents/{did}/index").status_code==200
         reply=client.post("/chat/ask",json={"document_id":did,"question":"Explain the fixture"})
         assert reply.status_code==200,reply.text
         assert reply.json()["citations"][0]["page_start"]==1
         assert "MOCK AI" in reply.json()["answer"]
+        assert client.get(f"/documents/{did}").json()["embedded_chunk_count"]==0
+        assert client.post(f"/documents/{did}/index").status_code==200
         job=client.post(f"/documents/{did}/summaries",json={}).json()
         for _ in range(job["maximum_calls"]):
             progress=client.post(f"/summaries/{job['id']}/advance")

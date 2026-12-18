@@ -152,6 +152,25 @@ def test_repeated_upload_keeps_same_file_document_and_chunk_ids(memory_client,mo
     assert client.get(f"/documents/{first.json()['id']}/chunks").json()==chunks
 
 
+def test_document_chunks_can_be_read_for_one_owned_pdf_page(memory_client):
+    client, db, _, document, app, owner, other = memory_client
+    db.add_all([
+        DocumentChunk(document_id=document.id, user_id=owner, chunk_index=index, text=content,
+                      page_start=start, page_end=end)
+        for index, (content, start, end) in enumerate([
+            ("Text from page one.", 1, 1), ("Text from page two.", 2, 2), ("Legacy range.", 2, 3),
+        ])
+    ])
+    db.commit()
+    endpoint = f"/documents/{document.id}/chunks"
+    assert len(client.get(endpoint).json()) == 3
+    assert [chunk["text"] for chunk in client.get(endpoint, params={"page": 2}).json()] == ["Text from page two."]
+    assert client.get(endpoint, params={"page": 3}).json() == []
+    assert client.get(endpoint, params={"page": 4}).status_code == 422
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=other)
+    assert client.get(endpoint, params={"page": 2}).status_code == 404
+
+
 def test_summary_error_state_and_explicit_retry_do_not_skip_content(learning_client,monkeypatch):
     from test_document_learning import summary_completion
     client,db,_,document,*_=learning_client

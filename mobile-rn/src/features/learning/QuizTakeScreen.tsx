@@ -5,7 +5,7 @@ import { useAuth } from "../../auth/AuthContext";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { AppIcon } from "../../components/AppIcon";
 import { learningApi,type QuizExam,type QuizSubmission } from "../../services/documentLearning";
-import { Progress,RemoteState,ScreenTopBar,StudyScreen,ui } from "../library/components/LibraryUI";
+import { Progress,RemoteState,ScreenTopBar,StudyCallout,StudyScreen,ui } from "../library/components/LibraryUI";
 import { useRemote } from "../library/hooks/useRemote";
 import { prepareSubmission } from "./learningState";
 import { colors } from "../../theme";
@@ -47,10 +47,7 @@ function Attempt({initial}:{initial:QuizExam}){
     finally{flight.current=false;setBusy(false);}
   }
   return <StudyScreen reading branded={false}><ScreenTopBar title="Bài kiểm tra"/>
-    <View style={styles.quizBanner}>
-      <View style={styles.quizIcon}><AppIcon name="file" color={colors.blue}/></View>
-      <View style={styles.quizCopy}><Text style={ui.cardTitle}>{exam.quiz.title}</Text><Text style={ui.caption}>{total} câu hỏi trắc nghiệm</Text></View>
-    </View>
+    <StudyCallout icon="file" tone="blue" title={exam.quiz.title} message={`${total} câu hỏi trắc nghiệm`}/>
     <View style={styles.progressSection}>
       <View style={ui.sectionRow}><Text style={ui.eyebrow}>Câu {position+1}/{total}</Text><Text style={ui.caption}>Đã chọn {answered}/{total} câu</Text></View>
       <Progress value={total?100*answered/total:0} label="Số câu đã trả lời"/>
@@ -61,8 +58,8 @@ function Attempt({initial}:{initial:QuizExam}){
         return <Pressable key={choice} accessibilityRole="button" accessibilityState={{selected,disabled:busy||!!pending}}
           disabled={busy||!!pending} style={[styles.answer,selected&&styles.answerSelected]}
           onPress={()=>{setAnswers(current=>({...current,[question.id]:choice}));setConfirming(false);}}>
-          <View style={[styles.radio,selected&&styles.radioSelected]}>{selected?<View style={styles.radioDot}/>:null}</View>
-          <Text style={[styles.answerText,selected&&styles.answerTextSelected]}>{choice+1}. {option}</Text>
+          <View style={[styles.radio,selected&&styles.radioSelected]}>{selected?<AppIcon name="check" size={16} color={colors.surface}/>:null}</View>
+          <Text style={[styles.answerText,selected&&styles.answerTextSelected]}>{String.fromCharCode(65+choice)}. {option}</Text>
         </Pressable>;
       })}
     </View>:null}
@@ -88,16 +85,12 @@ function Attempt({initial}:{initial:QuizExam}){
 }
 
 const styles=StyleSheet.create({
-  quizBanner:{padding:12,borderRadius:16,backgroundColor:colors.blueSoft,flexDirection:"row",alignItems:"center",gap:12},
-  quizIcon:{width:44,height:44,borderRadius:13,backgroundColor:"#D3E5FD",justifyContent:"center",alignItems:"center"},
-  quizCopy:{flex:1,gap:3},
-  progressSection:{gap:8},
-  question:{gap:8},
-  answer:{minHeight:48,padding:10,flexDirection:"row",alignItems:"center",gap:10,borderRadius:14,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface},
+  progressSection:{gap:8,paddingHorizontal:1},
+  question:{gap:9},
+  answer:{minHeight:50,padding:10,flexDirection:"row",alignItems:"center",gap:10,borderRadius:14,borderWidth:1,borderColor:colors.border,backgroundColor:colors.surface},
   answerSelected:{borderColor:"#4CB49D",backgroundColor:colors.primarySoft},
   answerText:{flex:1,color:colors.text,fontSize:15,lineHeight:22},
   answerTextSelected:{fontWeight:"700",color:colors.primaryDark},
   radio:{width:18,height:18,borderRadius:9,borderWidth:1.5,borderColor:"#ACBCCE",alignItems:"center",justifyContent:"center"},
   radioSelected:{borderColor:colors.primary,backgroundColor:colors.primary},
-  radioDot:{width:6,height:6,borderRadius:3,backgroundColor:colors.surface},
 });

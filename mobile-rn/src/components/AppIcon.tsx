@@ -1,7 +1,7 @@
 import { StyleSheet, View, type ColorValue } from "react-native";
 import { colors } from "../theme";
 
-export type IconName = "home" | "book" | "file" | "chat" | "cards" | "plus" | "clock" | "profile" | "route" | "calendar" | "stats" | "target" | "cap";
+export type IconName = "home" | "book" | "file" | "chat" | "cards" | "plus" | "clock" | "profile" | "route" | "calendar" | "stats" | "target" | "cap" | "sparkles" | "upload" | "check" | "play";
 
 // Small native shapes: no icon font, network font or native dependency required.
 export function AppIcon({ name, color = colors.primary, size = 24 }: { name: IconName; color?: ColorValue; size?: number }) {
@@ -27,6 +27,18 @@ export function AppIcon({ name, color = colors.primary, size = 24 }: { name: Ico
     </View> : null}
     {name === "target" ? <><View style={[styles.clock, line, { alignItems: "center", justifyContent: "center" }]}><View style={[styles.targetCenter, line]} /></View>
       <View style={{ width: 11, height: 2, backgroundColor: color, position: "absolute", top: 6, right: 1, transform: [{ rotate: "-45deg" }] }} /></> : null}
+    {name === "sparkles" ? <>
+      <View style={{ width: 13, height: 13, borderRadius: 3, backgroundColor: color, transform: [{ rotate: "45deg" }] }} />
+      <View style={{ position: "absolute", width: 5, height: 5, top: 1, right: 1, borderRadius: 1, backgroundColor: color, transform: [{ rotate: "45deg" }] }} />
+      <View style={{ position: "absolute", width: 4, height: 4, bottom: 1, left: 1, borderRadius: 1, backgroundColor: color, transform: [{ rotate: "45deg" }] }} />
+    </> : null}
+    {name === "check" ? <View style={{ width: 12, height: 7, borderLeftWidth: 2, borderBottomWidth: 2, borderColor: color, transform: [{ rotate: "-45deg" }] }} /> : null}
+    {name === "play" ? <View style={{ width: 0, height: 0, marginLeft: 2, borderTopWidth: 5, borderBottomWidth: 5, borderLeftWidth: 8, borderTopColor: "transparent", borderBottomColor: "transparent", borderLeftColor: color }} /> : null}
+    {name === "upload" ? <>
+      <View style={{ width: 9, height: 9, borderTopWidth: 2, borderLeftWidth: 2, borderColor: color, transform: [{ rotate: "45deg" }], position: "absolute", top: 4 }} />
+      <View style={{ width: 2, height: 12, backgroundColor: color, position: "absolute", top: 6 }} />
+      <View style={{ width: 21, height: 6, borderWidth: 2, borderTopWidth: 0, borderColor: color, borderBottomLeftRadius: 3, borderBottomRightRadius: 3, position: "absolute", bottom: 1 }} />
+    </> : null}
     {name === "cap" ? <><View style={[styles.capBase, { backgroundColor: color }]} /><View style={[styles.capTop, { backgroundColor: color }]} /><View style={styles.tassel} /></> : null}
   </View>;
 }

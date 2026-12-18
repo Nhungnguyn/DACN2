@@ -26,6 +26,7 @@ from app.services.vector_retrieval import (
     RetrievedChunk,
     chunk_embedding_counts,
     retrieve_relevant_chunks,
+    retrieve_relevant_chunks_lexically,
     assert_scope_embedding_dimensions,
 )
 
@@ -33,8 +34,8 @@ INCLUDE_CONVERSATION_HISTORY = ContextVar("include_conversation_history", defaul
 APPROVED_SUBJECT_SCOPE = ContextVar("approved_subject_scope", default=None)
 
 NO_EVIDENCE_ANSWER = (
-    "Mình chưa tìm thấy thông tin liên quan trong các tài liệu đã chọn. "
-    "Bạn có thể thử câu hỏi khác hoặc kiểm tra nội dung PDF đã được lập chỉ mục."
+    "Mình chưa tìm thấy thông tin liên quan trong nội dung đã trích xuất từ tài liệu đã chọn. "
+    "Bạn có thể hỏi cụ thể hơn hoặc kiểm tra trạng thái xử lý PDF."
 )
 
 SYSTEM_PROMPT = """Bạn là trợ lý học tập StudyAI. Trả lời bằng tiếng Việt, ngắn gọn và chỉ dựa trên nội dung trong các nguồn được cung cấp cùng lịch sử hội thoại.
@@ -208,21 +209,28 @@ def answer_question(
             "Phạm vi đã chọn chưa có đoạn văn bản. Hãy tải PDF có thể trích xuất text.",
         )
     if embedded_chunks != total_chunks:
-        raise HTTPException(
-            409,
-            "Tài liệu chưa được lập chỉ mục embedding đầy đủ. Hãy chuẩn bị PDF cho AI trước khi hỏi.",
-        )
-
-    assert_scope_embedding_dimensions(db, user.id, scope)
-    try:
         retrieval_question = f"{topic}\n{question}" if topic else question
-        query_embedding = embed_texts([retrieval_question], task_type='RETRIEVAL_QUERY')[0]
-        sources = retrieve_relevant_chunks(
+        sources = retrieve_relevant_chunks_lexically(
             db,
             user_id=user.id,
             scope=scope,
-            query_embedding=query_embedding,
+            question=retrieval_question,
         )
+    else:
+        assert_scope_embedding_dimensions(db, user.id, scope)
+        try:
+            retrieval_question = f"{topic}\n{question}" if topic else question
+            query_embedding = embed_texts([retrieval_question], task_type='RETRIEVAL_QUERY')[0]
+            sources = retrieve_relevant_chunks(
+                db,
+                user_id=user.id,
+                scope=scope,
+                query_embedding=query_embedding,
+            )
+        except AIProviderError as error:
+            raise HTTPException(error.status_code, str(error)) from error
+
+    try:
         if sources:
             history = (
                 recent_messages(db, conversation.id)

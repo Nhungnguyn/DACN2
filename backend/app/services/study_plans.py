@@ -437,6 +437,12 @@ def update_task(db,user_id,identifier,payload):
         raise HTTPException(409,"Nhiệm vụ đã thay đổi hoặc đã lưu trữ; hãy tải lại.")
     if task.status=="completed" and payload.status not in {"completed","not_started"}:
         raise HTTPException(409,"Mở lại nhiệm vụ trước khi đổi sang trạng thái khác.")
+    if payload.status == "completed" and task.status != "completed":
+        from app.services.study_curriculum import saved_lesson
+        from app.services.study_adaptation import quiz_evidence
+        saved = saved_lesson(db, user_id, task.id)
+        if saved is not None and saved.content.get("requires_quiz") and not quiz_evidence(db, user_id, [task]).get(task.quiz_id):
+            raise HTTPException(409, "Hãy trả lời và nộp ít nhất một câu Quiz của bài trước khi hoàn thành.")
     plan = owned_plan(db,task.plan_id,user_id)
     event = append_event(db,task,to_status=payload.status,new_date=task.scheduled_for,
         request_id=payload.request_id,reported_minutes=payload.actual_minutes,reason="Người học tự cập nhật tiến độ; thời gian là số phút tự khai nếu có.")

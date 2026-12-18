@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import ts from "typescript";
 
-let server,api,dates,selection;
+let server,api,dates,selection,reading;
 const received=[];
 before(async()=>{
   server=createServer(async(req,res)=>{
@@ -32,8 +32,27 @@ before(async()=>{
   const selectionModule=await load("../src/features/study/planSelection.ts");
   await selectionModule.link(name=>{assert.equal(name,"../../services/studyPlans");return service;});
   await selectionModule.evaluate();selection=selectionModule.namespace;
+  const readingModule=await load("../src/features/study/pageStudyNotes.ts");
+  await readingModule.link(()=>{throw new Error("Reading notes must use only the supplied text");});
+  await readingModule.evaluate();reading=readingModule.namespace;
 });
 after(async()=>{if(server)await new Promise(resolve=>server.close(resolve));});
+
+test("reading notes use verbatim excerpts from the assigned page and preserve chunk overlap",()=>{
+  const text = "A transaction groups database changes into one atomic operation. A rollback reverses the changes of an unfinished transaction. " +
+    "A commit persists the database changes made by a completed transaction. The primary key identifies each individual record.";
+  const chunks = [
+    {chunk_index:2,page_start:7,page_end:7,text:text.slice(24)},
+    {chunk_index:1,page_start:7,page_end:7,text:text.slice(0,174)},
+    {chunk_index:0,page_start:6,page_end:6,text:"Content from the previous page."},
+    {chunk_index:3,page_start:7,page_end:8,text:"Unresolved multi-page material."},
+  ];
+  const notes=reading.pageStudyNotes(chunks,7);
+  assert.equal(notes.text,text);
+  assert.equal(notes.excerpts.length,3);
+  assert.ok(notes.excerpts.every(excerpt=>text.includes(excerpt)));
+  assert.equal(reading.pageStudyNotes(chunks,9).text,"");
+});
 
 test("calendar week crosses year boundary using date-only arithmetic",()=>{
   assert.deepEqual(JSON.parse(JSON.stringify(dates.calendarRange("2026-12-31","week"))),{start:"2026-12-28",end:"2027-01-03"});

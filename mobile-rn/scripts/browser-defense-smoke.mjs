@@ -198,7 +198,7 @@ try {
     const question = draft.questions.find(item => current.includes(item.prompt));
     assert.ok(question, "Current screen has a generated question");
     const answer = index === 0 ? (question.correct_index + 1) % 4 : question.correct_index;
-    await click(`${answer + 1}. ${question.options[answer]}`);
+    await click(`${String.fromCharCode(65 + answer)}. ${question.options[answer]}`);
     if (index < 4) await click("Câu tiếp →");
   }
   start = responses.length;

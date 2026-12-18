@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 import math
+import re
+import unicodedata
 from uuid import UUID
 
 from sqlalchemy import Select, and_, func, or_, select
@@ -179,3 +181,99 @@ def retrieve_relevant_chunks(
         )
         remaining -= len(text)
     return result
+
+
+_LEXICAL_STOP_WORDS = {
+    "ban", "cac", "can", "cho", "co", "cua", "duoc", "giai", "gi", "hay",
+    "hoc", "hop", "khong", "la", "lieu", "minh", "mon", "mot", "nao", "nay",
+    "nhung", "noi", "pdf", "tai", "te", "the", "thich", "tong", "tren",
+    "trong", "tu", "va", "ve", "voi", "y",
+}
+
+
+def _without_diacritics(value: str) -> str:
+    return "".join(
+        character for character in unicodedata.normalize("NFD", value)
+        if not unicodedata.combining(character)
+    )
+
+
+def retrieve_relevant_chunks_lexically(
+    db: Session,
+    *,
+    user_id: UUID,
+    scope: RetrievalScope,
+    question: str,
+) -> list[RetrievedChunk]:
+    tokens = []
+    for token in dict.fromkeys(re.findall(r"[^\W_]+", question.casefold())):
+        if len(token) > 1 and _without_diacritics(token) not in _LEXICAL_STOP_WORDS:
+            tokens.append(token)
+        if len(tokens) == 16:
+            break
+    if not tokens:
+        return []
+
+    predicates = [DocumentChunk.text.ilike(f"%{token}%") for token in tokens]
+    statement = (
+        select(
+            DocumentChunk.id,
+            DocumentChunk.document_id,
+            Document.title,
+            DocumentChunk.page_start,
+            DocumentChunk.page_end,
+            DocumentChunk.text,
+            DocumentChunk.chunk_index,
+        )
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .where(
+            DocumentChunk.user_id == user_id,
+            Document.user_id == user_id,
+            Document.status == "ready",
+            Document.id.in_(scoped_documents_statement(user_id, scope)),
+            or_(*predicates),
+        )
+    )
+    rows = db.execute(_apply_scope(statement, scope)).all()
+    if not rows:
+        return []
+
+    document_frequency = {
+        token: sum(token in row.text.casefold() for row in rows)
+        for token in tokens
+    }
+    phrase = " ".join(tokens)
+    ranked = []
+    for row in rows:
+        text = row.text.casefold()
+        score = sum(
+            (1 + math.log((len(rows) + 1) / (document_frequency[token] + 1)))
+            * min(text.count(token), 3)
+            for token in tokens
+            if token in text
+        )
+        if len(phrase) >= 5 and phrase in text:
+            score += 2
+        if score > 0:
+            ranked.append((score, row))
+    ranked.sort(key=lambda item: (-item[0], item[1].document_id, item[1].chunk_index))
+
+    selected = []
+    remaining = settings.rag_context_max_chars
+    for _, row in ranked:
+        if len(selected) >= settings.rag_top_k or remaining <= 0:
+            break
+        text = row.text[:remaining]
+        if not text.strip():
+            continue
+        selected.append(RetrievedChunk(
+            id=row.id,
+            document_id=row.document_id,
+            title=row.title,
+            page_start=row.page_start,
+            page_end=row.page_end,
+            text=text,
+            distance=0.0,
+        ))
+        remaining -= len(text)
+    return selected

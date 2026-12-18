@@ -9,6 +9,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 from fastapi import Depends, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 import httpx
 from pypdf import PdfReader
@@ -238,6 +239,12 @@ def install_test_routes(app, engine, budget, approved_hash, approved_pdf_path=No
                 budget.halt('rag_request_failure')
             return response
         return await call_next(request)
+
+    # CORS must process rejections returned directly by the TEST guard.
+    for index, middleware in enumerate(app.user_middleware):
+        if middleware.cls is CORSMiddleware:
+            app.user_middleware.insert(0, app.user_middleware.pop(index))
+            break
 
     @app.get('/test/gemini-budget', dependencies=[Depends(get_current_user)], tags=['TEST only'])
     def budget_status():

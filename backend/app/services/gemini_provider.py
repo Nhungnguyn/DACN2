@@ -1,5 +1,6 @@
 """Gemini Developer API only. No client/network at import; no automatic retries."""
 import json
+import logging
 import math
 from contextlib import contextmanager
 
@@ -11,12 +12,26 @@ from app.core.config import settings
 from app.services.ai_provider import AIProviderError, require_ai_enabled
 
 
-def http_error(status: int) -> AIProviderError:
+logger = logging.getLogger(__name__)
+
+
+def http_error(status: int, detail: str = '') -> AIProviderError:
+    if status == 400:
+        detail = detail.casefold()
+        if any(marker in detail for marker in ('api_key_invalid', 'api key not valid', 'api key expired')):
+            return AIProviderError('Khóa API Gemini không hợp lệ hoặc đã hết hạn. Hãy kiểm tra cấu hình của dự án.',
+                                   status_code=502, kind='upstream_access', upstream_status=status)
+        if 'too many states for serving' in detail:
+            return AIProviderError('Gemini từ chối cấu trúc phản hồi vì quá phức tạp.',
+                                   status_code=502, kind='upstream_request', upstream_status=status)
     if status == 429:
         return AIProviderError('Gemini đang giới hạn lượt gọi hoặc quota của dự án. Hãy kiểm tra hạn mức.',
                                status_code=429, kind='upstream_rate_limit', upstream_status=status)
-    if status in (400, 404):
-        return AIProviderError('Gemini từ chối cấu hình yêu cầu hoặc không tìm thấy model. Hãy liên hệ người quản lý.',
+    if status == 404:
+        return AIProviderError('Không tìm thấy model Gemini đã cấu hình. Hãy kiểm tra model và quyền truy cập của dự án.',
+                               status_code=502, kind='upstream_request', upstream_status=status)
+    if status == 400:
+        return AIProviderError('Gemini từ chối cấu hình yêu cầu. Hãy kiểm tra cấu hình ở backend.',
                                status_code=502, kind='upstream_request', upstream_status=status)
     if status in (401, 403):
         return AIProviderError('Gemini từ chối quyền truy cập. Hãy liên hệ người quản lý để kiểm tra quyền của dự án.',
@@ -40,16 +55,23 @@ def client():
                 retry_options=types.HttpRetryOptions(attempts=1))) as instance:
             yield instance
     except errors.APIError as error:
-        raise http_error(error.code) from None
+        mapped = http_error(error.code, f'{error.message} {error.details}')
+        logger.warning('Gemini API error: status=%s kind=%s', error.code, mapped.kind)
+        raise mapped from None
     except httpx.HTTPStatusError as error:
+        logger.warning('Gemini HTTP error: status=%s', error.response.status_code)
         raise http_error(error.response.status_code) from None
     except (httpx.TimeoutException, TimeoutError):
+        logger.warning('Gemini timeout: timeout_seconds=%s', settings.ai_timeout_seconds)
         raise AIProviderError('Gemini phản hồi quá thời gian chờ.', status_code=504, kind='timeout') from None
     except (json.JSONDecodeError, UnicodeDecodeError):
+        logger.warning('Gemini returned an undecodable response')
         raise AIProviderError('Gemini trả về phản hồi không đọc được.', kind='provider_response') from None
     except (httpx.HTTPError, OSError):
+        logger.warning('Gemini network error')
         raise AIProviderError('Không thể kết nối với Gemini.', kind='network') from None
     except ValueError:
+        logger.warning('Gemini SDK validation error')
         raise AIProviderError('Cấu hình hoặc phản hồi Gemini không hợp lệ.', kind='sdk_validation') from None
 
 

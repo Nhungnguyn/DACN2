@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     flashcards_enabled: bool = False
     study_plans_enabled: bool = False
     study_goals_enabled: bool = False
+    study_gemini_enabled: bool = False
     flashcards_ai_enabled: bool = False
     ai_api_key: str | None = None
     ai_api_base_url: str = "https://api.openai.com/v1"

@@ -38,7 +38,8 @@ class DemoIndexing:
             budget = self.ledger.status()
             remaining = budget["remaining"]
             return {**counts, "status": phase, "error": self.error if phase == "stopped" else None,
-                    "can_chat": not budget["halted"] and remaining["embedding"] > 0 and remaining["chat"] > 0,
+                    "can_chat": not budget["halted"] and remaining["chat"] > 0
+                        and (counts["embedded_chunk_count"] < counts["chunk_count"] or remaining["embedding"] > 0),
                     "can_index": not budget["halted"] and remaining["embedding"] > 0}
 
     def already_running(self):

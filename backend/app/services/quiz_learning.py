@@ -83,10 +83,11 @@ def create_quiz(db,user_id,payload,previous_id=None):
     if len(set(prompts))!=len(prompts):
         raise HTTPException(422,"Bộ đề chứa câu hỏi trùng nhau.")
     lesson_pages = None
-    if task is not None and task.resource_key.startswith("gemini:"):
-        from app.services.study_curriculum import lesson_chunks
-        _, chunks = lesson_chunks(db, user_id, task.id, document)
-        lesson_pages = {page for chunk in chunks for page in range(chunk.page_start, chunk.page_end + 1)}
+    if task is not None:
+        from app.services.study_curriculum import lesson_chunks, saved_lesson
+        if task.resource_key.startswith("gemini:") or saved_lesson(db, user_id, task.id) is not None:
+            _, chunks = lesson_chunks(db, user_id, task.id, document)
+            lesson_pages = {page for chunk in chunks for page in range(chunk.page_start, chunk.page_end + 1)}
     for question in payload.questions:
         if question.source_page is not None and (not document.page_count or question.source_page>document.page_count):
             raise HTTPException(422,"Trang nguồn không nằm trong PDF đã chọn.")
@@ -186,8 +187,9 @@ def get_result(db,user_id,identifier,wrong_only=False):
     quiz=owned_quiz(db,user_id,result.quiz_id)
     task_id = None
     if settings.study_plans_enabled:
+        from app.services.study_curriculum import lesson_task_filter
         task_id = db.scalar(select(StudyTask.id).where(StudyTask.quiz_id == quiz.id, StudyTask.user_id == user_id,
-            StudyTask.document_id == quiz.document_id, StudyTask.resource_key.startswith("gemini:")).limit(1))
+            StudyTask.document_id == quiz.document_id, lesson_task_filter(db)).limit(1))
     return result_response(result,quiz,wrong_only) | {"task_id":task_id}
 
 

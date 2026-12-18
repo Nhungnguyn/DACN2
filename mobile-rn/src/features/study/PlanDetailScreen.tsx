@@ -6,7 +6,7 @@ import { PrimaryButton } from "../../components/PrimaryButton";
 import { AppIcon } from "../../components/AppIcon";
 import { studyApi,type StudyTask } from "../../services/studyPlans";
 import { Choice } from "../flashcards/components";
-import { ConfirmDialog,DeleteConfirmation,Heading,Progress,RemoteState,ScreenTopBar,SectionHeading,StudyScreen,ui } from "../library/components/LibraryUI";
+import { Badge,ConfirmDialog,DeleteConfirmation,Heading,Progress,RemoteState,ScreenTopBar,SectionHeading,StudyCallout,StudyScreen,ui } from "../library/components/LibraryUI";
 import { useRemote,useRemoteList } from "../library/hooks/useRemote";
 import { ResourceButton,StudyGate,LessonCard,statusLabels } from "./components";
 import { nextStudyTask } from "./planSelection";
@@ -49,6 +49,7 @@ function Loader(){
   const lessons=outline.error?[]:outline.data?.lessons??[];
   const orderedTimeline=[...lessons].sort((left,right)=>(left.scheduled_for??"9999").localeCompare(right.scheduled_for??"9999"));
   const resumeTaskId=outline.error?nextTask?.id:outline.data?.resume_task_id??nextTask?.id;
+  const resumeTitle=orderedTimeline.find(lesson=>lesson.id===resumeTaskId)?.title??nextTask?.title;
   const adaptation=useRemote(useCallback(()=>generated&&planVersion!==undefined
     ? runAuthenticated(token=>studyApi.adaptation(token,id)) : Promise.resolve(null),[runAuthenticated,id,generated,planVersion]));
   async function applyAdaptation(){
@@ -75,19 +76,21 @@ function Loader(){
   return <StudyScreen reading branded={false}><ScreenTopBar title="Lộ trình học tập của bạn"/>
     <RemoteState loading={plan.loading&&!plan.data} error={plan.error} onRetry={()=>void plan.reload()}/>
     {plan.data?<>
-      <Heading title={plan.data.title} subtitle={plan.data.subject_name}/>
-      <View style={ui.card}>
+      <StudyCallout icon="calendar" title={plan.data.title} message={plan.data.subject_name}/>
+      <View style={[ui.card,styles.summary]}>
         <View style={styles.goalRow}>
           <View style={styles.goalIcon}><AppIcon name="target"/></View>
           <View style={styles.goalCopy}>
-        {plan.data.goal ? <><Text style={ui.cardTitle}>Mục tiêu học tập · {(plan.data.goal.target_score_tenths/10).toLocaleString("vi-VN")}/10</Text><Text style={ui.caption}>{knowledgeLabels[plan.data.goal.knowledge_level]}</Text></>
+        {plan.data.goal ? <><Text style={ui.cardTitle}>Mục tiêu · {(plan.data.goal.target_score_tenths/10).toLocaleString("vi-VN")}/10</Text><Text style={ui.caption}>{knowledgeLabels[plan.data.goal.knowledge_level]}</Text></>
           : <Text style={ui.muted}>Chưa đặt điểm mục tiêu và trình độ.</Text>}
             <Text style={ui.caption}>Thi {formatStudyDate(plan.data.exam_date)} · {plan.data.daily_minutes} phút/ngày</Text>
             <Text style={ui.eyebrow}>{plan.data.days_remaining>0?`Còn ${plan.data.days_remaining} ngày đến kỳ thi`:"Đã đến hạn thi"}</Text>
           </View>
         </View>
-        <View style={ui.sectionRow}><Text style={ui.cardTitle}>Tiến độ lộ trình</Text><Text style={ui.eyebrow}>{plan.data.progress_percent}%</Text></View>
-        <Progress value={plan.data.progress_percent} label="Tiến độ lộ trình"/>
+        <View style={styles.progressSummary}>
+          <Text style={ui.caption}>Tiến độ hiện tại</Text>
+          <View style={ui.sectionRow}><View style={styles.progressLine}><Progress value={plan.data.progress_percent} label="Tiến độ lộ trình"/></View><Text style={ui.cardTitle}>{plan.data.progress_percent}%</Text></View>
+        </View>
         <Text style={ui.caption}>{plan.data.completed_tasks}/{plan.data.total_tasks} bài đã hoàn thành · {plan.data.completed_minutes}/{plan.data.planned_minutes} phút theo kế hoạch</Text>
         {!outline.error&&outline.data?.last_activity_at?<Text style={ui.caption}>
           Học gần nhất {new Date(outline.data.last_activity_at).toLocaleString("vi-VN")}
@@ -100,9 +103,6 @@ function Loader(){
         {(plan.data.overdue_tasks>0||plan.data.unscheduled_tasks>0)?<Text style={ui.caption}>{plan.data.overdue_tasks} quá hạn · {plan.data.unscheduled_tasks} chưa xếp lịch ({plan.data.unscheduled_minutes} phút dự kiến)</Text>:null}
         <PrimaryButton label="Chỉnh mục tiêu" secondary onPress={()=>router.push({pathname:"/study/edit/[id]",params:{id}})}/>
       </View>
-      {resumeTaskId?<PrimaryButton label="Bắt đầu học ngay" onPress={()=>router.push({
-        pathname:"/study/tasks/[id]",params:{id:resumeTaskId},
-      })}/>:null}
       <SectionHeading title="Kế hoạch học tập"/>
       {outline.data?.topic_count?<Text style={ui.caption}>
         {outline.data.topic_count} chủ đề trong lộ trình · {outline.data.lessons.length} bài học
@@ -114,20 +114,24 @@ function Loader(){
           const dayLabel=lesson.scheduled_for===plan.data?.today?"Hôm nay":lesson.scheduled_for
             ?formatStudyDate(lesson.scheduled_for):"Chưa xếp lịch";
           return <View key={lesson.id} style={styles.timelineItem}>
-            {startsDay?<Text style={ui.eyebrow}>{dayLabel}</Text>:null}
+            {startsDay?<><View pointerEvents="none" style={styles.timelineDot}/><Text style={ui.eyebrow}>{dayLabel}</Text></>:null}
             <Pressable accessibilityRole="button" accessibilityLabel={`Mở bài ${lesson.title}`}
               style={styles.timelineEntry} onPress={()=>router.push({pathname:"/study/tasks/[id]",params:{id:lesson.id}})}>
               <View style={styles.goalCopy}>
                 <Text style={ui.cardTitle}>{lesson.title}</Text>
-                <Text style={ui.caption}>{lesson.chapter?`${lesson.chapter} · `:""}{lesson.duration_minutes} phút · {statusLabels[lesson.status]}</Text>
+                <View style={styles.lessonTime}><AppIcon name="clock" color={colors.muted}/><Text style={ui.caption}>{lesson.chapter?`${lesson.chapter} · `:""}{lesson.duration_minutes} phút</Text></View>
               </View>
-              <Text style={ui.eyebrow}>›</Text>
+              {lesson.id===resumeTaskId?<Badge label={statusLabels[lesson.status]} tone="ready"/>:<Text style={ui.eyebrow}>›</Text>}
             </Pressable>
           </View>;
         })}
         {orderedTimeline.length>4?<PrimaryButton secondary label={showAllLessons?"Thu gọn timeline":"Xem toàn bộ timeline"}
           onPress={()=>setShowAllLessons(value=>!value)}/>:null}
       </View>:null}
+      {resumeTaskId?<>
+        {resumeTitle?<StudyCallout icon="sparkles" title="Gợi ý tiếp theo" message={resumeTitle}/>:null}
+        <PrimaryButton label="Bắt đầu học ngay" onPress={()=>router.push({pathname:"/study/tasks/[id]",params:{id:resumeTaskId}})}/>
+      </>:null}
       {error?<Text accessibilityRole="alert" style={ui.error}>{error}</Text>:null}
       <SectionHeading title="Lịch học"/>
       {confirmReschedule?<ConfirmDialog title="Xếp lại các bài chưa hoàn thành?"
@@ -231,6 +235,9 @@ function MoveTaskForm({task,today,exam,onClose,onSave}:{
 }
 
 const styles=StyleSheet.create({
+  summary:{gap:12},
+  progressSummary:{gap:5},
+  progressLine:{flex:1},
   goalRow:{flexDirection:"row",alignItems:"center",gap:12},
   goalIcon:{width:50,height:50,borderRadius:16,backgroundColor:colors.primarySoft,alignItems:"center",justifyContent:"center"},
   goalCopy:{flex:1,gap:4},
@@ -242,9 +249,9 @@ const styles=StyleSheet.create({
   selectedDot:{backgroundColor:colors.surface},
   selectedDay:{backgroundColor:colors.primary},
   selectedText:{color:colors.surface},
-  timeline:{borderLeftWidth:2,borderColor:colors.accent,marginLeft:7,paddingLeft:13,gap:10},
+  timeline:{backgroundColor:colors.surface,borderRadius:16,borderLeftWidth:2,borderColor:colors.accent,marginLeft:8,padding:12,paddingLeft:15,gap:10},
   timelineItem:{position:"relative",gap:8},
-  timelineEntry:{minHeight:48,flexDirection:"row",alignItems:"center",gap:12,borderRadius:14,
-    borderWidth:1,borderColor:colors.border,backgroundColor:colors.mintTint,padding:12},
-  timelineDot:{position:"absolute",top:23,left:-20,width:12,height:12,borderRadius:6,backgroundColor:colors.primary,borderColor:colors.background,borderWidth:2},
+  timelineEntry:{minHeight:48,flexDirection:"row",alignItems:"center",gap:8,borderRadius:12,backgroundColor:colors.mintTint,paddingHorizontal:9,paddingVertical:6},
+  lessonTime:{flexDirection:"row",alignItems:"center",gap:3},
+  timelineDot:{position:"absolute",top:4,left:-22,width:12,height:12,borderRadius:6,backgroundColor:colors.primary,borderColor:colors.background,borderWidth:2},
 });

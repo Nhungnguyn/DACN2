@@ -47,7 +47,7 @@ async function evaluate(expression) {
 const contents = () => evaluate("document.body?.innerText ?? ''");
 const waitText = text => until(async () => (await contents()).includes(text), text);
 const navigate = route => send("Page.navigate", {url:web + route});
-const button = label => `[...document.querySelectorAll('button,a,[role=button],[role=tab]')].find(node => node.getClientRects().length && !node.closest('[aria-hidden=true]') && (node.textContent.trim() === ${JSON.stringify(label)} || node.getAttribute('aria-label') === ${JSON.stringify(label)}))`;
+const button = label => `[...document.querySelectorAll('button,a,[role=button],[role=tab],[role=radio]')].find(node => node.getClientRects().length && !node.closest('[aria-hidden=true]') && (node.textContent.trim() === ${JSON.stringify(label)} || node.getAttribute('aria-label') === ${JSON.stringify(label)}))`;
 const click = label => until(() => evaluate(`(()=>{const n=${button(label)};if(!n || n.matches(':disabled,[aria-disabled=true]'))return false;n.scrollIntoView();n.click();return true})()`), label);
 
 async function fill(label, value) {
@@ -135,12 +135,11 @@ try {
   await click("Chọn PDF từ thiết bị");
   await send("DOM.setFileInputFiles", {backendNodeId:await until(() => chooser, "PDF chooser"), files:[pdf]});
   await waitText("đã chọn 1");
-  await click("Tiếp tục");
   await waitText("Thiết lập mục tiêu");
   await fill("Tên kế hoạch", lesson);
   await fill("Ngày thi (YYYY-MM-DD)", new Date(Date.now() + 7 * 86400000).toISOString().slice(0,10));
   await fill("Điểm mục tiêu (thang 10)", "8.5");
-  await click("Cần học nền tảng");
+  await click("Chưa học, muốn bắt đầu từ đầu");
   await click("Tiếp tục");
   await waitText("Chọn cách lập lịch");
   await click("Tiếp tục");

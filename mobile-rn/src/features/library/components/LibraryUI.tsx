@@ -24,7 +24,7 @@ export function ScreenTopBar({ title, trailing }: PropsWithChildren<{ title: str
   return <View style={ui.topBar}>
     <Pressable accessibilityRole="button" accessibilityLabel="Quay lại" style={ui.backButton}
       onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)")}>
-      <Text style={ui.backArrow}>‹</Text>
+      <Text style={ui.backArrow}>←</Text>
     </Pressable>
     <Text accessibilityRole="header" style={ui.topBarTitle}>{title}</Text>
     {trailing ?? <View style={{ width: 44 }} />}
@@ -39,11 +39,26 @@ export function StudyCard({ style, ...props }: ViewProps) {
   return <View {...props} style={[ui.card, style]} />;
 }
 
-export function Progress({ value, label }: { value: number; label: string }) {
+export function StudyCallout({ title, message, icon, tone = "mint" }: {
+  title: string; message?: string; icon: IconName; tone?: "mint" | "blue" | "rose";
+}) {
+  const palette = tone === "blue" ? { background: colors.blueSoft, icon: colors.blue }
+    : tone === "rose" ? { background: colors.roseSoft, icon: colors.warning }
+    : { background: colors.primarySoft, icon: colors.primary };
+  return <View style={[ui.callout, { backgroundColor: palette.background }]}>
+    <View style={ui.calloutIcon}><AppIcon name={icon} color={palette.icon} /></View>
+    <View style={ui.calloutCopy}>
+      <Text style={ui.cardTitle}>{title}</Text>
+      {message ? <Text style={ui.muted}>{message}</Text> : null}
+    </View>
+  </View>;
+}
+
+export function Progress({ value, label, color = colors.primary }: { value: number; label: string; color?: string }) {
   const percent = Math.max(0, Math.min(100, value));
   return <View accessibilityRole="progressbar" accessibilityLabel={label}
     accessibilityValue={{ min: 0, max: 100, now: Math.round(percent) }} style={ui.progressTrack}>
-    <View style={[ui.progressFill, { width: `${percent}%` }]} />
+    <View style={[ui.progressFill, { width: `${percent}%`, backgroundColor: color }]} />
   </View>;
 }
 
@@ -130,13 +145,16 @@ export const ui = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   content: { width: "100%", maxWidth: layout.maxWidth, alignSelf: "center", paddingTop: 16, gap: 16, paddingBottom: 32 },
   title: { color: colors.text, ...typography.title },
-  cardTitle: { color: colors.text, fontSize: 16, lineHeight: 23, fontWeight: "600", flexShrink: 1 },
+  cardTitle: { color: colors.text, fontSize: 16, lineHeight: 22, fontWeight: "700", flexShrink: 1 },
   sectionTitle: { color: colors.text, ...typography.section, flexShrink: 1 },
   eyebrow: { color: colors.primary, fontSize: 13, lineHeight: 19, fontWeight: "600" },
   muted: { color: colors.muted, ...typography.body },
   caption: { color: colors.muted, fontSize: 12, lineHeight: 18 },
   error: { color: colors.danger, lineHeight: 22 },
   card: { backgroundColor: colors.surface, borderRadius: layout.radius, padding: 16, borderWidth: 1, borderColor: colors.border, gap: 12, boxShadow: "0 3px 12px rgba(43, 67, 102, 0.055)" },
+  callout: { flexDirection: "row", alignItems: "flex-start", borderRadius: 16, gap: 11, padding: 13 },
+  calloutCopy: { flex: 1, minWidth: 0, gap: 3 },
+  calloutIcon: { width: 36, height: 36, borderRadius: 11, backgroundColor: "#FFFFFF9C", alignItems: "center", justifyContent: "center" },
   state: { padding: 20, alignItems: "center", gap: 10 },
   loadingCard: { padding: 14, gap: 8, borderRadius: layout.radius, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.mintTint },
   loadingTitle: { height: 10, width: "36%", borderRadius: 8, backgroundColor: colors.accent },
@@ -152,7 +170,7 @@ export const ui = StyleSheet.create({
   topBar: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 4, minHeight: 48 },
   topBarTitle: { flex: 1, color: colors.text, textAlign: "center", fontSize: 17, lineHeight: 22, fontWeight: "700" },
   backButton: { width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
-  backArrow: { fontSize: 32, lineHeight: 34, color: colors.text },
+  backArrow: { fontSize: 22, lineHeight: 28, color: colors.text },
   sectionTitleRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   sectionRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 },
   textButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: 4 },

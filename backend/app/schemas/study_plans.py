@@ -133,6 +133,7 @@ class PlanOutline(BaseModel):
 
 
 class TaskResponse(BaseModel):
+    source_is_outline: bool = False
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     plan_id: UUID
@@ -194,6 +195,7 @@ class PlannerStatus(BaseModel):
     message: str
     goals_enabled: bool = False
     curriculum_configured: bool = False
+    lesson_generation_configured: bool = False
 
 
 class Recommendation(BaseModel):

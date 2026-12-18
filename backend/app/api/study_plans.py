@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user, get_db
 from app.core.config import settings
-from app.models.study import Document, Quiz, QuizQuestion, Subject, User
+from app.models.study import Document, DocumentChunk, Quiz, QuizQuestion, Subject, User
 from app.models.flashcards import Flashcard, FlashcardDeck
 from app.models.study_plans import StudyLessonContent, StudyPlan, StudyTask, StudySession
 from app.schemas.study_curriculum import CurriculumAdvance, CurriculumDraft, CurriculumEdits, CurriculumInput, CurriculumQuote, LessonContentUpdate, LessonDetail, LessonView
@@ -43,20 +43,32 @@ def feature_user(user: Annotated[User,Depends(get_current_user)]):
 Owner = Annotated[User,Depends(feature_user)]
 
 
+def interactive_generation():
+    if settings.study_gemini_enabled and settings.ai_enabled and settings.ai_provider == "gemini" and settings.ai_configured:
+        return curriculum.interactive_generator
+    return None
+
+
 @router.get("/status",response_model=PlannerStatus)
 def status(request: Request, user: Annotated[User,Depends(get_current_user)]):
+    interactive = interactive_generation() is not None
+    guarded = callable(getattr(request.app.state, "curriculum_generate", None)) and getattr(request.app.state, "curriculum_call_limit", 0) > 0
     return {"enabled":settings.study_plans_enabled,"flashcards_enabled":settings.flashcards_enabled,
         "goals_enabled": settings.study_plans_enabled and settings.study_goals_enabled,
-        "curriculum_configured": settings.study_plans_enabled and settings.study_goals_enabled
-        and callable(getattr(request.app.state, "curriculum_generate", None))
-        and getattr(request.app.state, "curriculum_call_limit", 0) > 0,
-        "message":"Lộ trình dùng quy tắc từ dữ liệu đã lưu, không gọi AI." if settings.study_plans_enabled else "Lộ trình đang tắt; cần duyệt migration trước khi bật."}
+        "curriculum_configured": settings.study_plans_enabled and settings.study_goals_enabled and (interactive or guarded),
+        "lesson_generation_configured": settings.study_plans_enabled and interactive,
+        "message": ("Có thể soạn bài và lộ trình theo chủ đề từ PDF." if interactive else "Có thể lập lịch dựa trên dữ liệu đã lưu.")
+        if settings.study_plans_enabled else "Lộ trình đang tắt; cần duyệt migration trước khi bật."}
 
 
 @router.post("/curricula/quote", response_model=CurriculumQuote)
 def curriculum_quote(payload: CurriculumInput, request: Request, user: Owner, db: Database):
     quote, _, _ = curriculum.prepare(db, user.id, payload, single=getattr(request.app.state, "curriculum_single", False))
     scope = quote["scope_digest"]
+    if interactive_generation() is not None and not hasattr(request.app.state, "curriculum_generate"):
+        require_lesson_content_schema(db)
+        return quote | {"draft_id": curriculum.interactive_draft_id(payload, scope), "approved": True,
+                        "model": settings.gemini_chat_model}
     identifier = curriculum.draft_id(payload, scope)
     bound_draft = getattr(request.app.state, "curriculum_pilot_draft", None)
     return quote | {"draft_id": identifier, "approved": callable(getattr(request.app.state, "curriculum_generate", None))
@@ -67,6 +79,10 @@ def curriculum_quote(payload: CurriculumInput, request: Request, user: Owner, db
 
 @router.post("/curricula", response_model=CurriculumDraft)
 def analyze_curriculum(payload: CurriculumInput, request: Request, user: Owner, db: Database):
+    generator = interactive_generation()
+    if generator is not None and not hasattr(request.app.state, "curriculum_generate"):
+        require_lesson_content_schema(db)
+        return curriculum.start(db, user.id, payload, generator, None, curriculum.MAX_CALLS, interactive=True)
     single = getattr(request.app.state, "curriculum_single", False)
     bound_draft = getattr(request.app.state, "curriculum_pilot_draft", None)
     if not single and bound_draft is None:
@@ -85,6 +101,10 @@ def curriculum_draft(identifier: UUID, user: Owner, db: Database):
 def advance_curriculum(identifier: UUID, payload: CurriculumAdvance, request: Request, user: Owner, db: Database):
     allowed_scope = getattr(request.app.state, "curriculum_scope", None)
     state = curriculum.read(curriculum.path_for(user.id, identifier))
+    if state.get("interactive"):
+        require_lesson_content_schema(db)
+        return curriculum.advance(db, user.id, identifier, payload.expected_successful_calls, interactive_generation(),
+                                  confirm_topics=payload.confirm_topics, priority_topics=payload.priority_topics)
     single = state.get("mode") == "single"
     bound_draft = getattr(request.app.state, "curriculum_pilot_draft", None)
     if state.get("two_step_pilot", False) != (bound_draft is not None) or (bound_draft is not None and identifier != bound_draft):
@@ -114,19 +134,36 @@ def publish_curriculum(identifier: UUID, payload: CurriculumEdits, user: Owner, 
 @router.get("/tasks/{task_id}/lesson", response_model=LessonDetail)
 def task_lesson(task_id: UUID, user: Owner, db: Database):
     lesson = curriculum.lesson_for_task(db, user.id, task_id)
+    return lesson_detail(db, user.id, task_id, lesson)
+
+
+@router.post("/tasks/{task_id}/lesson", response_model=LessonDetail)
+def generate_task_lesson(task_id: UUID, user: Owner, db: Database, retry: bool = False):
+    require_lesson_content_schema(db)
+    lesson = curriculum.generate_task_lesson(db, user.id, task_id, interactive_generation(), retry=retry)
+    return lesson_detail(db, user.id, task_id, lesson)
+
+
+def lesson_detail(db, owner, task_id, lesson):
+    task = service.owned_task(db, task_id, owner)
+    curriculum.lesson_chunks(db, owner, task_id, owned_document(db, task.document_id, owner), lesson=lesson)
     prerequisites = []
     if lesson["requires"]:
-        task = service.owned_task(db, task_id, user.id)
         prefix = task.resource_key.rsplit(":", 1)[0]
         keys = [f"{prefix}:{number}" for number in lesson["requires"]]
         rows = db.scalars(select(StudyTask).where(
-            StudyTask.user_id == user.id, StudyTask.plan_id == task.plan_id,
+            StudyTask.user_id == owner, StudyTask.plan_id == task.plan_id,
             StudyTask.is_active.is_(True), StudyTask.resource_key.in_(keys),
         ))
         by_key = {row.resource_key: row for row in rows}
         prerequisites = [{"task_id": by_key[key].id, "title": by_key[key].title,
                           "completed": by_key[key].status == "completed"} for key in keys if key in by_key]
-    return {key: value for key, value in lesson.items() if key in LessonView.model_fields} | {"prerequisites": prerequisites}
+    evidence = study_adaptation.quiz_evidence(db, owner, [task]) if task.quiz_id else {}
+    result = study_adaptation.assessment(evidence.get(task.quiz_id, []))
+    return {key: value for key, value in lesson.items() if key in LessonView.model_fields} | {
+        "prerequisites": prerequisites, "requires_quiz": lesson.get("requires_quiz", False),
+        "quiz_attempts": result["attempts"], "quiz_correct": result["correct"], "quiz_answered": result["answered"],
+        "review_needed": result["level"] == "review"}
 
 
 @router.patch("/tasks/{task_id}/lesson", response_model=LessonView)
@@ -159,11 +196,24 @@ def lesson_flashcards(task_id: UUID, user: Owner, db: Database):
     if db.scalar(select(FlashcardDeck.id).where(FlashcardDeck.id == deck_id, FlashcardDeck.user_id == user.id)):
         return deck_id
     lesson, chunks = curriculum.lesson_chunks(db, user.id, task.id, document)
+    question, answer = lesson.get("check_question"), lesson.get("check_answer")
+    if lesson.get("blocks"):
+        block = next((item for item in lesson["blocks"] if item["type"] == "question" and item.get("answer")
+                      and len(item.get("text") or "") <= 220), None)
+        if block:
+            question, answer = block["text"], block["answer"]
+        else:
+            summary = next((item["text"] for item in lesson["blocks"]
+                            if item["type"] == "summary" and len(item.get("text") or "") <= 380), None)
+            if summary:
+                question, answer = f"Nêu ý chính của bài {task.title}.", summary
+    if not question or not answer or len(question) > 220:
+        raise HTTPException(422, "Bài học chưa có câu hỏi kèm đáp án hoặc đoạn tóm tắt phù hợp để lưu thẻ.")
     db.add(FlashcardDeck(id=deck_id, user_id=user.id, subject_id=plan.subject_id, document_id=document.id,
                          name=task.title[:120].strip()))
     db.flush()
-    db.add(Flashcard(user_id=user.id, deck_id=deck_id, question=lesson["check_question"],
-                     answer=lesson["check_answer"], topic=task.title[:120].strip(), source_document_id=document.id,
+    db.add(Flashcard(user_id=user.id, deck_id=deck_id, question=question,
+                     answer=answer, topic=task.title[:120].strip(), source_document_id=document.id,
                      source_page=chunks[0].page_start if len(chunks) == 1 else None,
                      source_chunk_id=chunks[0].id if len(chunks) == 1 else None))
     service.commit(db)
@@ -227,7 +277,7 @@ def assessments(user: Owner, db: Database, subject_id: UUID | None = None, plan_
         .join(StudyPlan, StudyPlan.id == StudyTask.plan_id)
         .join(Subject, Subject.id == StudyPlan.subject_id)
         .where(StudyTask.user_id == user.id, StudyPlan.user_id == user.id, Subject.user_id == user.id,
-               StudyTask.is_active.is_(True), StudyTask.resource_key.startswith("gemini:"))
+               StudyTask.is_active.is_(True), curriculum.lesson_task_filter(db))
         .order_by(StudyPlan.exam_date, StudyPlan.id, StudyTask.priority.desc(), StudyTask.id)
     )
     if subject_id is not None:
@@ -345,7 +395,19 @@ def suggestions(plan_id: UUID,user: Owner,db: Database):
 
 @router.get("/tasks/{task_id}",response_model=TaskResponse)
 def task_detail(task_id: UUID,user: Owner,db: Database):
-    return service.task_response(db,service.owned_task(db,task_id,user.id))
+    task = service.owned_task(db, task_id, user.id)
+    response = service.task_response(db, task)
+    if not response.has_lesson and curriculum.saved_lesson(db, user.id, task_id) is not None:
+        response = response.model_copy(update={"has_lesson": True})
+    if not response.has_lesson and task.activity == "read_pdf" and task.document_id and task.source_page:
+        chunks = db.scalars(select(DocumentChunk).where(
+            DocumentChunk.user_id == user.id, DocumentChunk.document_id == task.document_id,
+            DocumentChunk.page_start == task.source_page, DocumentChunk.page_end == task.source_page,
+        ).order_by(DocumentChunk.chunk_index)).all()
+        if chunks and not curriculum.study_pages([{"page_start": row.page_start, "page_end": row.page_end,
+                                                  "text": row.text} for row in chunks]):
+            response = response.model_copy(update={"source_is_outline": True})
+    return response
 
 
 @router.post("/tasks/{task_id}/progress",response_model=SessionResponse)

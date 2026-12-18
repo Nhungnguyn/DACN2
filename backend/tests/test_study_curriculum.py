@@ -8,7 +8,8 @@ import httpx
 import pytest
 
 from app.services.ai_provider import AIProviderError
-from app.services.study_curriculum import LESSON_SYSTEM, MAP_SYSTEM, SINGLE_SYSTEM, lesson_order, maximum_reductions, response_schema
+from app.services.study_curriculum import (DYNAMIC_LESSON_SYSTEM, DYNAMIC_SINGLE_LESSON_SYSTEM, LESSON_SYSTEM,
+    MAP_SYSTEM, SINGLE_SYSTEM, lesson_order, maximum_reductions, response_schema)
 from fastapi import HTTPException
 from google.genai import types
 from scripts.run_gemini_curriculum_test import ACTIVE, CurriculumTransport, scoped_pilot_ledger
@@ -16,6 +17,122 @@ from testing.gemini_demo_ledger import DemoLedger
 from testing.curriculum_fixture import lesson_fixture, topic_fixture
 from testing.local_app import local_test_app
 from testing.pdf_fixture import pdf_bytes
+
+
+def test_interactive_reading_lesson_persists_only_verified_content(tmp_path, monkeypatch):
+    from app.api import study_plans as routes
+
+    calls = []
+    outcome = "quota"
+
+    def dynamic_fixture(source, topic):
+        original = lesson_fixture(source, topic)
+        identity = {key: original[key] for key in ("title", "kind", "source_refs", "topic_refs", "requires", "evidence")}
+        return identity | {"blocks": [
+            {"type": "paragraph", "text": "Primary keys identify rows in a table.", "refs": [source["ref"]]},
+            {"type": "question", "text": "What identifies a row?", "answer": "A primary key identifies the row.", "refs": [source["ref"]]},
+        ]}
+
+    def generate(messages, *, max_output_tokens):
+        calls.append(messages)
+        if outcome == "quota":
+            raise AIProviderError("Gemini đã chạm giới hạn lượt gọi.", status_code=429)
+        data = json.loads(messages[-1]["content"])
+        if "chunks" in data:
+            topic = topic_fixture(data["chunks"][0], "Primary keys")
+            topic["evidence"][0].pop("page_start")
+            topic["evidence"][0].pop("page_end")
+            return json.dumps({"topics": [topic]})
+        source = data["sources"][0]
+        if "topics" in data:
+            assert source["text"]
+            return json.dumps({"lessons": [dynamic_fixture(source, data["topics"][0])]})
+        topic = topic_fixture(source, "Primary keys")
+        lesson = dynamic_fixture(source, topic)
+        if outcome == "invalid":
+            lesson["evidence"][0]["quote"] = "Primary keys identify mythical dragons."
+        else:
+            lesson["evidence"][0]["page_start"] = 99
+        topic.pop("objective")
+        topic["evidence"] = lesson["evidence"]
+        return json.dumps({"topics": [topic], "lessons": [lesson]})
+
+    monkeypatch.setattr(routes, "interactive_generation", lambda: generate)
+    with local_test_app(tmp_path) as app, TestClient(app) as client:
+        def register():
+            response = client.post("/auth/register", json={"email": f"{uuid4().hex}@example.com",
+                "display_name": "Lesson TEST", "password": "Study-plan-offline-test!"})
+            assert response.status_code == 201, response.text
+            return response.json()["access_token"]
+
+        owner, other = register(), register()
+        client.headers["Authorization"] = f"Bearer {owner}"
+        subject = client.post("/subjects", json={"name": "Databases"}).json()
+        text = "Primary keys identify rows in a table. Foreign keys link the rows of one table to records in another table."
+        upload = client.post(f"/subjects/{subject['id']}/documents", files={"file": ("keys.pdf", pdf_bytes(text), "application/pdf")})
+        assert upload.status_code == 201, upload.text
+        payload = {"title": "Review keys", "subject_id": subject["id"], "document_ids": [upload.json()["id"]],
+                   "exam_date": str(date.today()+timedelta(days=4)), "daily_minutes": 15, "timezone": "Asia/Ho_Chi_Minh",
+                   "goal": {"target_score_tenths": 85, "knowledge_level": "foundation"}}
+        quote = client.post("/study/curricula/quote", json=payload)
+        assert quote.status_code == 200 and quote.json()["approved"]
+        draft = client.post("/study/curricula", json=payload)
+        assert draft.status_code == 200 and draft.json()["id"] == quote.json()["draft_id"] and not calls
+        preview = client.post("/study/plans/preview", json=payload).json()
+        plan = client.post("/study/plans", json=payload | {"preview_fingerprint": preview["fingerprint"]}).json()
+        task = client.get(f"/study/plans/{plan['id']}/tasks").json()[0]
+        path = f"/study/tasks/{task['id']}"
+        assert client.get(f"{path}/lesson").status_code == 404 and not calls
+        assert client.post(f"{path}/lesson").status_code == 429
+        assert client.get(f"{path}/lesson").status_code == 404
+        assert client.post(f"{path}/lesson").status_code == 429 and len(calls) == 1
+        outcome = "invalid"
+        assert client.post(f"{path}/lesson", params={"retry": True}).status_code == 502
+        outcome = "valid"
+        response = client.post(f"{path}/lesson", params={"retry": True})
+        assert response.status_code == 200, response.text
+        lesson = response.json()
+        assert lesson["title"] == "Primary keys" and lesson["sources"][0]["page_start"] == 1
+        assert [block["type"] for block in lesson["blocks"]] == ["paragraph", "question"]
+        assert lesson["explanation"] is None
+        assert client.get(path).json()["has_lesson"] and lesson["requires_quiz"]
+        assert client.get(f"{path}/lesson").json() == client.post(f"{path}/lesson").json() == lesson
+        assert len(calls) == 3
+        assert client.post(f"{path}/flashcards").status_code == 200
+        document_id = upload.json()["id"]
+        assert client.post(f"/documents/{document_id}/index").status_code == 200
+        reply = client.post("/chat/ask", json={"document_id": document_id, "task_id": task["id"],
+                                              "question": "What do primary keys identify?"})
+        assert reply.status_code == 200 and reply.json()["citations"][0]["page_start"] == 1, reply.text
+        suggested = client.post(f"/documents/{document_id}/quiz-suggestions", json={"task_id": task["id"], "count": 5})
+        assert suggested.status_code == 200 and len(suggested.json()["questions"]) == 5, suggested.text
+        snapshot = client.get(path).json()
+        progress = {"status": "completed", "expected_version": snapshot["version"], "request_id": "complete_after_quiz", "actual_minutes": 15}
+        assert client.post(f"{path}/progress", json=progress).status_code == 409
+        quiz = client.post("/quizzes", json={"document_id": upload.json()["id"], "task_id": task["id"], "title": "Keys",
+            "questions": [{"prompt": "What identifies a row?", "options": ["Primary key", "A label", "An image", "A folder"],
+                           "correct_index": 0, "explanation": "A primary key identifies the row.", "source_page": 1}]})
+        assert quiz.status_code == 201, quiz.text
+        exam = client.get(f"/quizzes/{quiz.json()['id']}").json()
+        result = client.post(f"/quizzes/{quiz.json()['id']}/submissions", json={"request_id": exam["submission_id"],
+            "revision": exam["revision"], "answers": {exam["questions"][0]["id"]: 0}})
+        assert result.status_code == 200 and result.json()["score"] == 1, result.text
+        assert client.get(f"/quiz-results/{result.json()['id']}").json()["task_id"] == task["id"]
+        assert client.get(f"{path}/lesson").json()["quiz_attempts"] == 1
+        assert client.post(f"{path}/progress", json=progress).status_code == 200
+        draft_path = f"/study/curricula/{draft.json()['id']}"
+        mapped = client.post(f"{draft_path}/advance", json={"expected_successful_calls": 0})
+        assert mapped.status_code == 200 and mapped.json()["phase"] == "lesson", mapped.text
+        assert mapped.json()["topics"][0]["evidence"][0]["page_start"] == 1
+        composed = client.post(f"{draft_path}/advance", json={"expected_successful_calls": 1, "confirm_topics": True})
+        assert composed.status_code == 200 and composed.json()["status"] == "completed", composed.text
+        published = client.post(f"{draft_path}/publish", json={"lessons": [{"title": "Primary keys by topic", "minutes": 10}]})
+        assert published.status_code == 201 and published.json()["generated"], published.text
+        generated = client.get(f"/study/plans/{published.json()['id']}/tasks").json()[0]
+        assert client.get(f"/study/tasks/{generated['id']}/lesson").json()["requires_quiz"]
+        assert len(calls) == 5
+        client.headers["Authorization"] = f"Bearer {other}"
+        assert client.get(f"{path}/lesson").status_code == client.post(f"{path}/lesson").status_code == 404
 
 
 def test_reduction_request_budget_counts_recursive_groups():
@@ -33,6 +150,14 @@ def test_gemini_wire_schema_agrees_with_backend_requirements():
     lesson = schema["properties"]["lessons"]["items"]
     assert {"topic_refs", "evidence", "check_answer", "example"} <= set(lesson["required"])
     assert types.GenerateContentConfig(response_json_schema=schema).response_json_schema == schema
+    assert set(lesson["properties"]["topic_refs"]) == {"type", "items"}
+    assert set(evidence["properties"]["page_start"]) == {"type"}
+    for prompt in (DYNAMIC_LESSON_SYSTEM, DYNAMIC_SINGLE_LESSON_SYSTEM):
+        dynamic = response_schema(prompt)
+        fields = dynamic["properties"]["lessons"]["items"]
+        assert "blocks" in fields["required"] and "objective" not in fields["properties"]
+        assert "page_start" not in fields["properties"]["evidence"]["items"]["properties"]
+        assert types.GenerateContentConfig(response_json_schema=dynamic).response_json_schema == dynamic
 
 
 def test_reordering_respects_prerequisites_and_stable_numbering():
