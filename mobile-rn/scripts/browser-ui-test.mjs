@@ -19,6 +19,7 @@ const data = { authenticated:false, subjects:[], documents:[], conversations:[],
 const observed = [];
 const approvedJobs = new Map();
 let automaticIndexing = false;
+let rejectIndexOnce = false;
 let server, chrome, socket, commandId=0;
 const pending = new Map(), events = [], errors = [], requests = [];
 const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
@@ -80,7 +81,11 @@ async function api(req,res,url){
     return json(res, {status, chunk_count:document.chunk_count, embedded_chunk_count:document.embedded_chunk_count,
       error:null, can_chat:true, can_index:true}, req.method === "POST" ? 202 : 200);
   }
-  if(route.endsWith("/index")){const doc=data.documents.find(d=>d.id===route.split("/")[2]);doc.embedded_chunk_count=doc.chunk_count;data.indexes++;return json(res,{document_id:doc.id,chunk_count:doc.chunk_count,embedded_chunk_count:doc.embedded_chunk_count,embedding_model:"mock-ui-only",embedding_dimensions:768});}
+  if(route.endsWith("/index")){
+    if(rejectIndexOnce){rejectIndexOnce=false;return json(res,{detail:"Gemini đang giới hạn lượt gọi hoặc quota của dự án."},429);}
+    const doc=data.documents.find(d=>d.id===route.split("/")[2]);doc.embedded_chunk_count=doc.chunk_count;data.indexes++;
+    return json(res,{document_id:doc.id,chunk_count:doc.chunk_count,embedded_chunk_count:doc.embedded_chunk_count,embedding_model:"mock-ui-only",embedding_dimensions:768});
+  }
   if(route==="/chat/status"){
     if(data.failAiStatus)return json(res,{detail:"AI status fixture unavailable"},503);
     return json(res,{enabled:data.ai,configured:data.aiConfigured,automatic_indexing:automaticIndexing,embedding_model:"mock-ui-only",embedding_dimensions:768,chat_model:"mock-ui-only",message:"UI fixture"});
@@ -119,12 +124,12 @@ try{
   await waitText("Bắt đầu từ tài liệu của bạn");
   await until(()=>evaluate("!!document.querySelector('[data-testid=desktop-sidebar]')"),"desktop sidebar");
   await shot("home-empty-desktop.png");await viewport(390,844);
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('[role=tab]')].filter(e=>e.getClientRects().length).map(e=>e.textContent.trim())"),["Trang chủ","Lộ trình","Tài liệu","Ôn tập","Cá nhân"]);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[role=tab]')].filter(e=>e.getClientRects().length).map(e=>e.textContent.trim())"),["Trang chủ","Lộ trình","Học tập","Cá nhân"]);
   await shot("home-empty-mobile.png");
   await click("Gia sư AI");await waitText("Thêm PDF để bắt đầu hỏi đáp");
   await fill("Câu hỏi cho StudyAI","Bản nháp khi chưa có PDF");
   assert.equal(await draftValue(),"Bản nháp khi chưa có PDF");assert.equal(await isSendDisabled(),true);assert.equal(data.asks,0);await shot("chat-empty-mobile.png");
-  await click("Trang chủ");await waitText("Bắt đầu từ tài liệu của bạn");await click("Thêm tài liệu");await waitText("Tên môn học");
+  await clickLabel("Quay lại");await waitText("Bắt đầu từ tài liệu của bạn");await click("Thêm tài liệu");await waitText("Tên môn học");
   await fill("Tên môn học","Cơ sở dữ liệu — UI fixture");await click("Lưu môn học");await waitText("Quản lý môn");assert.equal(data.subjects.length,1);
   await waitText("Chưa có PDF trong mục này");await click("+ Thêm tài liệu PDF");await waitText("Chọn PDF từ thiết bị");await shot("upload-mobile.png");
   await click("Chọn PDF từ thiết bị");const chooser=await until(()=>events.find(e=>e.method==="Page.fileChooserOpened"),"file picker");await send("DOM.setFileInputFiles",{backendNodeId:chooser.params.backendNodeId,files:[path.join(run,"ui-fixture.pdf")]});
@@ -139,9 +144,13 @@ try{
   data.failAiStatus=false;data.ai=true;data.aiConfigured=false;
   await click("Kiểm tra lại AI");await waitText("Máy chủ StudyAI chưa cấu hình AI");
   assert.equal(await isSendDisabled(),true);assert.equal(await draftValue(),draft);
-  data.aiConfigured=true;await click("Kiểm tra lại AI");await waitText("PDF chưa được lập chỉ mục");
-  assert.equal(await isSendDisabled(),true);assert.equal(await draftValue(),draft);
-  await click("Chuẩn bị PDF cho AI");await until(async()=>await isSendDisabled()===false,"sending enabled after indexing");
+  data.aiConfigured=true;await click("Kiểm tra lại AI");await waitText("PDF đã trích xuất văn bản; có thể chat ngay");
+  assert.equal(await isSendDisabled(),false);assert.equal(await draftValue(),draft);
+  rejectIndexOnce=true;
+  await click("Chuẩn bị embedding cho tìm kiếm ngữ nghĩa");await waitText("Gemini đang giới hạn lượt gọi hoặc quota");
+  assert.ok(!(await body()).includes("Đang lập chỉ mục PDF 1/1"));
+  assert.equal(await isSendDisabled(),false);assert.equal(data.indexes,0);
+  await shot("chat-quota-paused-mobile.png");
   assert.equal(await draftValue(),draft);assert.equal(data.asks,0);
   await click("Gửi");await waitText("Đang gửi câu hỏi");
   const nextDraft = "Câu hỏi tiếp theo đang soạn";
@@ -150,7 +159,7 @@ try{
   assert.equal(await draftValue(),nextDraft);assert.equal(await isSendDisabled(),true);
   assert.equal(data.asks,1);await shot("chat-history-interrupted-mobile.png");await click("Tải lại lịch sử");
   await until(async()=>!(await body()).includes("Tải lại lịch sử"),"history recovered using GET only");
-  await shot("chat-ready-mobile.png");assert.equal(data.asks,1);assert.equal(data.indexes,1);
+  await shot("chat-ready-mobile.png");assert.equal(data.asks,1);assert.equal(data.indexes,0);
   automaticIndexing = true;
   const firstDocument = data.documents[0];
   const secondSubject = {...data.subjects[0], id:randomUUID(), name:"Toán rời rạc — UI fixture"};
@@ -164,7 +173,7 @@ try{
   approvedJobs.set(secondDocument.id, secondJob);
   await click("Kiểm tra lại PDF");await waitText("0/3 đoạn đã lập chỉ mục");
   await fill("Câu hỏi cho StudyAI","Giải thích PDF thứ hai");
-  assert.equal(await isSendDisabled(),true);
+  assert.equal(await isSendDisabled(),false);
   await click("Chuẩn bị PDF cho AI");await waitText("1/3 đoạn đã lập chỉ mục");
   await until(async()=>await isSendDisabled()===false,"second PDF becomes ready automatically");
   assert.equal(secondJob.starts,1);
@@ -234,7 +243,7 @@ try{
   await until(()=>evaluate(`new URLSearchParams(location.search).get('conversationId')===${JSON.stringify(recentConversation.id)}`),"recent conversation route");
   await click("Cá nhân");await waitText("Lưu hồ sơ");await shot("personal-tablet.png");
   assert.ok(!requests.some(url=>/^https?:/.test(url)&&!url.startsWith(origin)),"App contacted external endpoint");assert.deepEqual(errors,[]);
-  const summary={result:"PASS",backend:"HTTP fixtures only",geminiCalls:0,neonWrites:0,fixtureChatRequests:data.asks,fixtureEmbeddingRequests:data.indexes,screenshots:run,checks:["five tabs and onboarding","empty chat","course creation","DocumentPicker upload","AI off and indexing gate","chat/source citation rendering","switch PDFs, approval, progressive indexing and quiz routing","multi-PDF choice and unusable source","recent conversation visible above tabs and opens the correct history","disabled legacy deep links","loading/error/retry","320/390/768/1440 responsive","no external app requests"]};
+  const summary={result:"PASS",backend:"HTTP fixtures only",geminiCalls:0,neonWrites:0,fixtureChatRequests:data.asks,fixtureEmbeddingRequests:data.indexes,screenshots:run,checks:["five tabs and onboarding","empty chat","course creation","DocumentPicker upload","AI-off gate and chat from extracted chunks without mandatory embedding","chat/source citation rendering","switch PDFs, approval, optional progressive indexing and quiz routing","multi-PDF choice and unusable source","recent conversation visible above tabs and opens the correct history","disabled legacy deep links","loading/error/retry","320/390/768/1440 responsive","no external app requests"]};
   await writeFile(path.join(run,"result.json"),JSON.stringify(summary,null,2));console.log(JSON.stringify(summary,null,2));
 }catch(error){if(socket?.readyState===WebSocket.OPEN){await shot("failure.png").catch(()=>{});console.error("UI text:",(await body().catch(()=>"unavailable")).slice(-1800));}throw error;}
 finally{if(socket?.readyState===WebSocket.OPEN)await send("Browser.close").catch(()=>{});socket?.close();chrome?.kill();if(server)await new Promise(resolve=>server.close(resolve));}

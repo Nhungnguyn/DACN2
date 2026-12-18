@@ -6,11 +6,10 @@ import { colors, layout } from "../../theme";
 const tabs: { name: string; title: string; icon: IconName }[] = [
   { name: "index", title: "Trang chủ", icon: "home" },
   { name: "study", title: "Lộ trình", icon: "route" },
-  { name: "documents", title: "Tài liệu", icon: "book" },
-  { name: "review", title: "Ôn tập", icon: "cards" },
+  { name: "review", title: "Học tập", icon: "book" },
   { name: "personal", title: "Cá nhân", icon: "profile" },
 ];
-const shortcutScreens = ["subjects", "chat", "flashcards"];
+const shortcutScreens = ["subjects", "documents", "chat", "flashcards"];
 
 export default function TabsLayout() {
   const { width } = useWindowDimensions();
@@ -33,6 +32,7 @@ export default function TabsLayout() {
     }} />)}
     {shortcutScreens.map(name => <Tabs.Screen key={name} name={name} options={{
       tabBarButton: () => null, tabBarItemStyle: { display: "none" },
+      ...(name === "chat" ? { tabBarStyle: { display: "none" } } : {}),
     }} />)}
   </Tabs>;
 }

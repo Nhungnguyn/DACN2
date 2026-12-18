@@ -54,16 +54,17 @@ function ReviewSession() {
     {notice ? <Text accessibilityLiveRegion="polite" style={ui.link}>{notice}</Text> : null}
     {!remote.loading && !remote.error && !card ? <View style={ui.card}><Text style={ui.cardTitle}>{cardId ? "Đã hoàn tất lượt ôn thẻ này" : "Đã hết thẻ đến hạn trong lượt này"}</Text><Text style={ui.muted}>Thẻ mới hoặc thẻ đến hạn tiếp theo sẽ xuất hiện khi bạn tải lại.</Text><PrimaryButton label="Kiểm tra thẻ đến hạn" secondary onPress={() => { setFinished(false); setRevealedKey(null); void remote.reload(); }} /></View> : null}
     {card && (pending || (!remote.loading && !remote.error)) ? <>
-      <View style={styles.progress}>
-        <View style={ui.sectionRow}><Text style={ui.eyebrow}>Thẻ {index + 1}/{cards.length}</Text><Text style={ui.caption}>Đã ôn {reviewed.length} thẻ trong lượt này</Text></View>
-        <Progress value={100 * reviewed.length / Math.max(1, reviewed.length + remaining)} label="Tiến độ lượt ôn"/>
-      </View>
       <FlipCard key={cardVersionKey(card)} card={card} revealed={revealed} disabled={busy || !!pending}
         onFlip={() => setRevealedKey(revealed ? null : cardVersionKey(card))}/>
-      {!cardId?<View style={ui.sectionRow}>
-        <PrimaryButton label="← Thẻ trước" secondary disabled={index===0||busy||!!pending} onPress={()=>{setPosition(index-1);setRevealedKey(null);}}/>
-        <PrimaryButton label="Thẻ tiếp →" secondary disabled={index+1>=cards.length||busy||!!pending} onPress={()=>{setPosition(index+1);setRevealedKey(null);}}/>
-      </View>:null}
+      <View style={styles.progress}>
+        <View style={cardId?styles.singlePosition:styles.navigation}>
+          {!cardId?<PrimaryButton label="← Thẻ trước" secondary disabled={index===0||busy||!!pending} onPress={()=>{setPosition(index-1);setRevealedKey(null);}}/>:null}
+          <Text style={styles.position}>Thẻ {index + 1}/{cards.length}</Text>
+          {!cardId?<PrimaryButton label="Thẻ tiếp →" secondary disabled={index+1>=cards.length||busy||!!pending} onPress={()=>{setPosition(index+1);setRevealedKey(null);}}/>:null}
+        </View>
+        <Progress value={100 * reviewed.length / Math.max(1, reviewed.length + remaining)} label="Tiến độ lượt ôn"/>
+        <Text style={styles.reviewed}>Đã ôn {reviewed.length} thẻ trong lượt này</Text>
+      </View>
       {revealed && card.source_document_id ? <PrimaryButton label={`Mở PDF nguồn${card.source_page ? ` · trang ${card.source_page}` : ""}`} secondary onPress={() => router.push({ pathname: "/documents/[id]", params: { id: card.source_document_id! } })} /> : null}
       {revealed ? <View style={ui.row}>{(Object.keys(ratingLabels) as Rating[]).map(rating => <PrimaryButton key={rating}
         label={rating==="good"?"Đã nhớ":rating==="again"?"Cần ôn tập":ratingLabels[rating]}
@@ -101,23 +102,31 @@ function FlipCard({ card, revealed, disabled, onFlip }: { card: Card; revealed: 
     });
   }
   return <View style={styles.deck}>
+    <View style={[ui.card,styles.face]}>
+      <Text style={styles.faceTag}>Mặt trước</Text>
+      <Text selectable style={styles.faceText}>{card.question}</Text>
+    </View>
     <Animated.View style={{ transform: [{ scaleX: turn }] }}>
       <Pressable accessibilityRole="button" accessibilityLabel={revealed ? "Ẩn đáp án" : "Lật thẻ để xem đáp án"}
-        disabled={disabled} onPress={flip} style={[ui.card,styles.face,revealed&&styles.answerFace]}>
-        <Text style={styles.faceTag}>{revealed?"Mặt sau":"Mặt trước"}</Text>
-        <Text selectable style={styles.faceText}>{revealed?card.answer:card.question}</Text>
-        <Text style={ui.caption}>{revealed?"Chạm để xem lại câu hỏi":"Chạm để lật thẻ"}</Text>
+        disabled={disabled} onPress={flip} style={[ui.card,styles.face,styles.answerFace]}>
+        <Text style={styles.faceTag}>Mặt sau</Text>
+        {revealed?<><Text selectable style={styles.answerText}>{card.answer}</Text><Text style={ui.caption}>Chạm để ẩn đáp án</Text></>:<Text style={ui.caption}>Chạm để xem đáp án</Text>}
       </Pressable>
     </Animated.View>
-    <PrimaryButton label={revealed?"Xem lại câu hỏi":"Lật thẻ"} secondary={revealed} disabled={disabled} onPress={flip}/>
+    <PrimaryButton label={revealed?"Ẩn đáp án":"Lật thẻ"} secondary={revealed} disabled={disabled} onPress={flip}/>
   </View>;
 }
 
 const styles=StyleSheet.create({
   progress:{gap:8},
-  deck:{backgroundColor:colors.blueSoft,borderRadius:20,padding:12,gap:12},
-  face:{minHeight:230,justifyContent:"center",alignItems:"center",padding:20,borderRadius:18,gap:16},
-  answerFace:{backgroundColor:"#F4FCF8"},
-  faceTag:{fontSize:12,lineHeight:18,fontWeight:"700",color:colors.primaryDark,backgroundColor:colors.primarySoft,borderRadius:12,paddingHorizontal:10,paddingVertical:4},
-  faceText:{textAlign:"center",fontSize:22,lineHeight:30,fontWeight:"700",color:colors.text},
+  position:{flexShrink:1,textAlign:"center",color:colors.text,fontSize:13,lineHeight:18,fontWeight:"700"},
+  navigation:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:4},
+  singlePosition:{alignItems:"center"},
+  reviewed:{...ui.caption,textAlign:"center"},
+  deck:{backgroundColor:"#E9EFF9",borderRadius:20,padding:8,gap:8},
+  face:{minHeight:155,justifyContent:"center",alignItems:"center",padding:16,borderRadius:16,gap:13},
+  answerFace:{backgroundColor:"#FCFEFF"},
+  faceTag:{fontSize:12,lineHeight:18,fontWeight:"700",color:colors.blue,backgroundColor:colors.blueSoft,borderRadius:12,paddingHorizontal:10,paddingVertical:3},
+  faceText:{textAlign:"center",fontSize:20,lineHeight:28,fontWeight:"700",color:colors.text},
+  answerText:{textAlign:"center",fontSize:17,lineHeight:24,color:colors.text},
 });

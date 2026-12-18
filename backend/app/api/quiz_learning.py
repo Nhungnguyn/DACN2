@@ -32,9 +32,10 @@ def list_quizzes(user:Owner,db:Database,document_id:UUID|None=None,limit:int=Que
     quizzes = db.scalars(query.order_by(Quiz.created_at.desc(),Quiz.id).offset(offset).limit(limit)).all()
     linked = {}
     if quizzes and settings.study_plans_enabled:
+        from app.services.study_curriculum import lesson_task_filter
         linked = dict(db.execute(select(StudyTask.quiz_id, StudyTask.id).where(
             StudyTask.user_id == user.id, StudyTask.quiz_id.in_([quiz.id for quiz in quizzes]),
-            StudyTask.is_active.is_(True), StudyTask.resource_key.startswith("gemini:"),
+            StudyTask.is_active.is_(True), lesson_task_filter(db),
         )).all())
     return [QuizSummary.model_validate(quiz).model_copy(update={"task_id": linked.get(quiz.id)}) for quiz in quizzes]
 

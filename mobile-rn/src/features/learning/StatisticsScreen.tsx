@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { StyleSheet,Text,View } from "react-native";
+import { Pressable,StyleSheet,Text,View } from "react-native";
 import { router,useLocalSearchParams } from "expo-router";
 import { useAuth } from "../../auth/AuthContext";
 import { PrimaryButton } from "../../components/PrimaryButton";
@@ -8,11 +8,10 @@ import { reviewApi } from "../../services/review";
 import { flashcardApi } from "../../services/flashcards";
 import { studyApi } from "../../services/studyPlans";
 import { colors } from "../../theme";
-import { EmptyState,Progress,RemoteState,ScreenTopBar,SectionHeading,StudyScreen,ui } from "../library/components/LibraryUI";
+import { EmptyState,Progress,RemoteState,ScreenTopBar,SectionHeading,StudyCallout,StudyScreen,ui } from "../library/components/LibraryUI";
 import { useRemote } from "../library/hooks/useRemote";
 import { ratingLabels } from "../flashcards/reviewState";
 import { listStudyPlans } from "../study/planSelection";
-import { Choice } from "../flashcards/components";
 import { calendarRange, deviceTimezone, formatStudyDate, todayInZone } from "../study/dateMath";
 
 export default function StatisticsScreen(){
@@ -22,7 +21,10 @@ export default function StatisticsScreen(){
     <ScreenTopBar title="Tiến độ học tập"/>
     {!subjectId?<View style={styles.segments}>
       {([["week","Tuần này"],["month","Tháng này"],["all","Tất cả"]] as const).map(([key,label])=>
-        <Choice key={key} label={label} active={period===key} onPress={()=>setPeriod(key)}/>)}
+        <Pressable key={key} accessibilityRole="button" accessibilityState={{selected:period===key}}
+          onPress={()=>setPeriod(key)} style={[styles.segment,period===key&&styles.segmentSelected]}>
+          <Text style={[styles.segmentText,period===key&&styles.segmentTextSelected]}>{label}</Text>
+        </Pressable>)}
     </View>:null}
     {period==="all"||subjectId?<AllTimeStats subjectId={subjectId}/>:<PeriodStats key={period} period={period}/>}
   </StudyScreen>;
@@ -37,7 +39,7 @@ function AllTimeStats({subjectId}:{subjectId?:string}){
     const all=await listStudyPlans(runAuthenticated);
     return subjectId?all.filter(plan=>plan.subject_id===subjectId):all;
   },[runAuthenticated,subjectId]));
-  const assessLessons=!!plans.data?.some(plan=>plan.generated)&&!plans.error;
+  const assessLessons=!!plans.data?.length&&!plans.error;
   const assessments=useRemote(useCallback(()=>assessLessons
     ? runAuthenticated(token=>studyApi.assessments(token,{subjectId})) : Promise.resolve([]),
   [assessLessons,runAuthenticated,subjectId]));
@@ -61,15 +63,15 @@ function AllTimeStats({subjectId}:{subjectId?:string}){
   return <>
     <RemoteState loading={plans.loading} error={plans.error} onRetry={()=>void plans.reload()}/>
     {!plans.loading&&!plans.error?<View style={ui.card}>
-      <SectionHeading title="Lộ trình"/>
+      <SectionHeading title="Tổng tiến độ"/>
       {plans.data?.length?<><View style={styles.overview}>
         {total>0?<CompletionRing percent={100*completed/total}/>:null}
         <View style={styles.overviewText}>
           <View style={styles.metric}><View style={styles.metricIcon}><AppIcon name="book"/></View>
             <View style={styles.metricCopy}><Text style={ui.cardTitle}>{completed}/{total} bài</Text><Text style={ui.caption}>Đã hoàn thành</Text></View>
           </View>
-          {!state.error&&state.data?.accuracy_percentage!=null?<View style={styles.metric}><View style={[styles.metricIcon,{backgroundColor:colors.violetSoft}]}><AppIcon name="stats" color={colors.violet}/></View>
-            <View style={styles.metricCopy}><Text style={ui.cardTitle}>{state.data.accuracy_percentage}% đúng</Text><Text style={ui.caption}>Kết quả Quiz</Text></View>
+          {!subjectId&&!results.error&&recentMean!==null?<View style={styles.metric}><View style={[styles.metricIcon,{backgroundColor:colors.violetSoft}]}><AppIcon name="stats" color={colors.violet}/></View>
+            <View style={styles.metricCopy}><Text style={ui.cardTitle}>{recentMean.toLocaleString("vi-VN",{maximumFractionDigits:1})}/10</Text><Text style={ui.caption}>Điểm TB · {recent.length} lượt gần nhất</Text></View>
           </View>:null}
         </View>
       </View>
@@ -115,12 +117,14 @@ function AllTimeStats({subjectId}:{subjectId?:string}){
         <Text style={ui.caption}>{item.subject_name} · {item.attempts} lượt · {item.correct}/{item.answered} câu đúng</Text>
         <Text style={item.level==="review"?ui.error:ui.muted}>{item.level==="review"?"Nên ôn lại":item.level==="on_track"?"Đạt ngưỡng ôn tập":"Chưa đủ dữ liệu để đánh giá"}</Text>
         {item.level!=="insufficient"?<Progress label={`Tỷ lệ trả lời đúng · ${item.title}`}
-          value={100*item.correct/item.answered}/>:null}
+          value={100*item.correct/item.answered} color={item.level==="review"?colors.warningAccent:colors.primary}/>:null}
         {item.level==="review"?<PrimaryButton label="Ôn bài này" secondary onPress={()=>router.push({
           pathname:"/study/tasks/[id]",params:{id:item.task_id,section:"quiz"},
         })}/>:null}
       </View>):<Text style={ui.muted}>Chưa đủ dữ liệu để đánh giá</Text>}
     </View>:null}
+    {reviewGroups[0]?<StudyCallout icon="sparkles" title="Gợi ý tiếp theo"
+      message={`Ôn lại ${reviewGroups[0].document_title}${reviewGroups[0].source_page?` · trang ${reviewGroups[0].source_page}`:""}.`}/>:null}
     <SectionHeading title="Ôn tập theo trang tài liệu"/>
     <RemoteState loading={weaknesses.loading} error={weaknesses.error} onRetry={()=>void weaknesses.reload()}/>
     {!weaknesses.loading&&!weaknesses.error?<View style={ui.card}>
@@ -168,37 +172,68 @@ function PeriodStats({period}:{period:"week"|"month"}){
     })();
     const [days,results,reviews]=await Promise.all([schedule,quiz,cards]);
     const latest=new Map((reviews??[]).slice().reverse().map(item=>[item.card_id,item.rating]));
+    const byQuiz = new Map<string, { title: string; correct: number; total: number }>();
+    for (const result of results) {
+      const group = byQuiz.get(result.quiz_id) ?? { title: result.quiz_title, correct: 0, total: 0 };
+      group.correct += result.score;
+      group.total += result.total;
+      byQuiz.set(result.quiz_id, group);
+    }
+    const quizScores = [...byQuiz].filter(([, group]) => group.total > 0)
+      .map(([id, group]) => ({ id, title: group.title, percent: Math.round(100 * group.correct / group.total) }))
+      .sort((left, right) => left.percent - right.percent);
     return {
       planned:days.reduce((total,item)=>total+item.tasks,0),
       completed:days.reduce((total,item)=>total+item.completed,0),
       attempts:results.length,
       average:results.length?results.reduce((sum,item)=>sum+item.percentage,0)/results.length/10:null,
+      quizScores,
       reviewed:latest.size,
       remembered:[...latest.values()].filter(rating=>rating==="good"||rating==="easy").length,
       flashcardsEnabled:reviews!==null,
     };
   },[end,runAuthenticated,start]));
   const data=stats.data;
+  const nextQuiz = data?.quizScores[0];
   return <>
     <Text style={ui.caption}>{formatStudyDate(start)} – {formatStudyDate(end)}</Text>
     <RemoteState loading={stats.loading} error={stats.error} onRetry={()=>void stats.reload()}/>
     {data&&!stats.loading&&!stats.error?<>
       <View style={ui.card}>
-        <SectionHeading title="Bài học theo lịch"/>
+        <SectionHeading title="Tổng tiến độ"/>
         {data.planned>0?<View style={styles.overview}>
           <CompletionRing percent={100*data.completed/data.planned}/>
           <View style={styles.overviewText}>
-            <Text style={ui.cardTitle}>{data.completed}/{data.planned} bài đã hoàn thành</Text>
-            <Text style={ui.caption}>Tính những bài xếp lịch trong kỳ này.</Text>
+            <View style={styles.metric}><View style={styles.metricIcon}><AppIcon name="check"/></View>
+              <View style={styles.metricCopy}><Text style={ui.cardTitle}>{data.completed}/{data.planned}</Text><Text style={ui.caption}>Bài học đã hoàn thành</Text></View>
+            </View>
+            {data.average!==null?<View style={styles.metric}><View style={[styles.metricIcon,{backgroundColor:colors.violetSoft}]}><AppIcon name="stats" color={colors.violet}/></View>
+              <View style={styles.metricCopy}>
+                <Text style={ui.cardTitle}>{data.average.toLocaleString("vi-VN",{maximumFractionDigits:1})}/10</Text>
+                <Text style={ui.caption}>Điểm Quiz trung bình</Text><Text style={ui.caption}>{data.attempts} lượt làm</Text>
+              </View>
+            </View>:null}
           </View>
         </View>:<Text style={ui.muted}>Chưa có bài được xếp lịch trong kỳ này.</Text>}
       </View>
-      <View style={ui.card}>
+      {!data.planned||data.average===null?<View style={ui.card}>
         <SectionHeading title="Điểm Quiz trung bình"/>
         <Text style={data.average!==null?ui.sectionTitle:ui.muted}>{data.average!==null
           ?`${data.average.toLocaleString("vi-VN",{maximumFractionDigits:1})}/10 · ${data.attempts} lượt`
           :"Chưa có bài Quiz đã nộp trong kỳ này."}</Text>
-      </View>
+      </View>:null}
+      {data.quizScores.length?<View style={ui.card}>
+        <SectionHeading title="Kết quả theo bài kiểm tra"/>
+        {data.quizScores.map(item=><View key={item.id} style={styles.quizScore}>
+          <View style={ui.sectionRow}><Text style={ui.cardTitle}>{item.title}</Text><Text style={ui.caption}>{item.percent}% đúng</Text></View>
+          <Progress label={`Tỷ lệ trả lời đúng · ${item.title}`} value={item.percent}
+            color={item.percent<50?colors.danger:item.percent<70?colors.warningAccent:colors.primary}/>
+        </View>)}
+      </View>:null}
+      {nextQuiz&&nextQuiz.percent<70?<View style={styles.nextQuiz}>
+        <StudyCallout icon="sparkles" title="Gợi ý tiếp theo" message={`Ôn lại ${nextQuiz.title} · ${nextQuiz.percent}% câu đúng trong kỳ này.`}/>
+        <PrimaryButton label="Luyện lại bài kiểm tra" secondary onPress={()=>router.push({pathname:"/learning/quiz/[id]",params:{id:nextQuiz.id,mode:"practice"}})}/>
+      </View>:null}
       <View style={ui.card}>
         <SectionHeading title="Ghi nhớ Flashcard"/>
         <Text style={ui.muted}>{data.flashcardsEnabled
@@ -224,12 +259,18 @@ function CompletionRing({percent}:{percent:number}){
         </View>
       </View>;
     })}
-    <View style={styles.ringCenter}><Text style={ui.sectionTitle}>{Math.round(value)}%</Text><Text style={ui.caption}>Hoàn thành</Text></View>
+    <View style={styles.ringCenter}><Text style={styles.ringValue}>{Math.round(value)}%</Text><Text style={ui.caption}>Hoàn thành</Text></View>
   </View>;
 }
 
 const styles=StyleSheet.create({
-  segments:{flexDirection:"row",gap:6,flexWrap:"wrap"},
+  segments:{flexDirection:"row",backgroundColor:"#E9EEF6",padding:4,borderRadius:15,gap:4},
+  segment:{flex:1,minHeight:44,borderRadius:12,alignItems:"center",justifyContent:"center",paddingHorizontal:3},
+  segmentSelected:{backgroundColor:colors.primary},
+  segmentText:{color:colors.text,fontSize:13,lineHeight:19,fontWeight:"600",textAlign:"center"},
+  segmentTextSelected:{color:colors.surface},
+  quizScore:{gap:6},
+  nextQuiz:{gap:8},
   overview:{flexDirection:"row",alignItems:"center",gap:14,paddingVertical:4},
   overviewText:{flex:1,minWidth:0,gap:8},
   metric:{flexDirection:"row",gap:7,alignItems:"center"},
@@ -240,5 +281,6 @@ const styles=StyleSheet.create({
   ringRotor:{position:"absolute",top:0,width:ringSize,height:ringSize},
   ringFill:{position:"absolute",top:0,width:halfRing,height:ringSize,backgroundColor:colors.primary},
   ringCenter:{width:ringSize-16,height:ringSize-16,borderRadius:halfRing,backgroundColor:colors.surface,alignItems:"center",justifyContent:"center"},
+  ringValue:{color:colors.text,fontSize:24,lineHeight:29,fontWeight:"800"},
   topic:{gap:6,borderTopWidth:1,borderColor:colors.border,paddingTop:12},
 });

@@ -58,20 +58,26 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=18000)
     parser.add_argument("--gemini-budget-2e-1c", action="store_true", help="Persistent TEST-only HTTP limit: 2 embedding + 1 chat; synthetic PDF only")
     parser.add_argument("--enable-gemini", action="store_true", help="Explicitly enable AI only inside the guarded TEST process")
+    parser.add_argument("--local-gemini", action="store_true", help="Enable Gemini for normal StudyAI workflows on localhost using the separate database")
     parser.add_argument("--gemini-budget-status", action="store_true", help="Read local counters only; no DB connection, no AI")
     parser.add_argument("--device-test-seconds", type=int, default=600, help="Live guarded device session lifetime, 60-900 seconds; default 600")
     args = parser.parse_args()
     if args.gemini_budget_status:
         print(json.dumps(read_status(BUDGET_FILE), ensure_ascii=False))
         return 0
+    if args.local_gemini and (args.host != "127.0.0.1" or args.gemini_budget_2e_1c or args.enable_gemini):
+        parser.error("--local-gemini requires 127.0.0.1 and cannot be combined with guarded device mode")
     if args.enable_gemini and not args.gemini_budget_2e_1c:
         print("Refusing AI without the TEST HTTP budget guard.")
         return 2
     if not 60 <= args.device_test_seconds <= 900:
         print("Device session lifetime must be 60-900 seconds.")
         return 2
-    if settings.ai_enabled and not args.enable_gemini:
-        print("Refusing inherited AI_ENABLED=true. Use AI_ENABLED=false and explicit guarded TEST flags.")
+    if settings.ai_enabled and not (args.enable_gemini or args.local_gemini):
+        print("Refusing inherited AI_ENABLED=true. Choose an explicit Gemini mode to enable AI.")
+        return 2
+    if (args.enable_gemini or args.local_gemini) and not (settings.gemini_api_key or "").strip():
+        print("Missing backend Gemini key. AI remains off.")
         return 2
     try:
         engine = create_test_engine()
@@ -92,9 +98,6 @@ def main() -> int:
             budget = Budget(BUDGET_FILE, profile)
             if args.enable_gemini:
                 budget.require_remaining(embedding=1, chat=1)
-                if not settings.gemini_api_key or not settings.gemini_api_key.strip():
-                    print("Missing backend Gemini key. AI remains off.")
-                    return 2
         root = TEST_ROOT.resolve()
         if not root.is_relative_to(BACKEND.resolve()):
             print("Refusing storage outside backend directory.")
@@ -127,6 +130,9 @@ def main() -> int:
                 print("TEST HTTP guard active: 2 embedding + 1 chat. Persistent counters; no automatic reset or retry.")
                 print(json.dumps(budget.status(), ensure_ascii=False))
                 print("AI_ENABLED in this process:", settings.ai_enabled)
+            if args.local_gemini:
+                stack.enter_context(patch.multiple(settings, ai_enabled=True, ai_provider="gemini", study_gemini_enabled=True))
+                print("LOCAL STUDYAI: Gemini enabled for normal document, chat and quiz workflows.")
             if args.enable_gemini:
                 print("Live TEST session auto-stops after seconds:", args.device_test_seconds)
                 run_device_server(app, args.host, args.port, args.device_test_seconds)

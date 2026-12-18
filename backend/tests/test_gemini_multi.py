@@ -99,8 +99,17 @@ def test_two_pdfs_switch_independently_and_second_approval_is_live_without_resta
                 assert client.post(f"/documents/{first}/index-job", headers=other).status_code == 404
                 assert client.get(f"/documents/{second}/index-job", headers=headers).status_code == 403
                 assert client.post(f"/documents/{second}/quiz-suggestions", headers=headers, json={"count": 5}).status_code == 403
-                index(first)
                 approve(second)
+                sources = client.get(f"/subjects/{subject}/chat-sources", headers=headers)
+                assert sources.status_code == 200 and sources.json()["can_ask"]
+                assert "có thể chat bằng các đoạn văn bản" in sources.json()["message"]
+                embedding_before = ledger.status()["remaining"]["embedding"]
+                partial = client.post("/chat/ask", headers=headers, json={"subject_id": subject,
+                    "question": "What is the launch code?"})
+                assert partial.status_code == 200, partial.text
+                assert partial.json()["citations"][0]["document_id"] in {first, second}
+                assert ledger.status()["remaining"]["embedding"] == embedding_before
+                index(first)
                 index(second)
                 index(first)
 
@@ -124,6 +133,6 @@ def test_two_pdfs_switch_independently_and_second_approval_is_live_without_resta
                 advance = client.post(f"/summaries/{start.json()['id']}/advance", headers=headers, json={"expected_successful_calls": 0})
                 assert advance.status_code == 200 and advance.json()["status"] == "completed"
                 status = client.get("/test/gemini-demo/status", headers=headers).json()["documents"]
-                assert status[first]["remaining"] == status[second]["remaining"] == {"embedding": 3, "chat": 3}
+                assert status[first]["remaining"] == status[second]["remaining"] == {"embedding": 3, "chat": 2}
         finally:
             close()

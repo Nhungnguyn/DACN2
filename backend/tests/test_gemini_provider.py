@@ -132,6 +132,50 @@ def test_sdk_timeout_and_network_errors_are_classified_without_retry(gemini,exce
     assert len(calls)==1
 
 
+def test_invalid_key_400_is_classified_without_logging_raw_provider_details(gemini, caplog):
+    reply, calls, _ = gemini
+    reply.update(status=400, body={"error": {"code": 400, "message": "API key expired. private-provider-detail",
+                                            "details": [{"reason": "API_KEY_INVALID", "metadata": {"key": "unit-test-only-key"}}]}})
+    with pytest.raises(AIProviderError) as raised:
+        gemini_provider.complete([{"role": "user", "content": "test"}])
+    assert raised.value.kind == "upstream_access"
+    assert raised.value.upstream_status == 400
+    assert "hết hạn" in str(raised.value)
+    assert len(calls) == 1
+    assert "kind=upstream_access" in caplog.text
+    for sensitive in ("private-provider-detail", "unit-test-only-key"):
+        assert sensitive not in caplog.text
+        assert sensitive not in str(raised.value)
+
+
+def test_check_gemini_requires_opt_in_and_reads_only_one_model_page(monkeypatch):
+    from contextlib import nullcontext
+    from scripts import check_gemini
+
+    monkeypatch.setattr(settings, "ai_provider", "gemini")
+    monkeypatch.setattr(settings, "ai_enabled", True)
+    monkeypatch.setattr(settings, "gemini_api_key", "never-print-this-key")
+    calls = []
+
+    def list_models(*, config):
+        calls.append("list")
+        assert config == {"page_size": 100}
+        return SimpleNamespace(page=[SimpleNamespace(name=f"models/{settings.gemini_chat_model}")])
+
+    monkeypatch.setattr(gemini_provider, "client", lambda: nullcontext(SimpleNamespace(models=SimpleNamespace(list=list_models))))
+    monkeypatch.setattr(gemini_provider, "complete", lambda *_, **__: calls.append("generate") or '{"ok":true}')
+    monkeypatch.setattr(gemini_provider, "embeddings", lambda *_, **__: calls.append("embed") or [[1.0] * 768])
+    assert check_gemini.run()["live_calls_attempted"] == 0
+    assert "blocked" in check_gemini.run(allow_live=True)
+    assert not calls
+    report = check_gemini.run(allow_live=True, confirm_free_tier=True)
+    assert calls == ["list", "generate", "embed"]
+    assert report["live_calls_attempted"] == 3
+    assert report["checks"]["list_models"]["chat_listed_on_first_page"]
+    assert report["checks"]["embedding"]["dimension"] == 768
+    assert "never-print-this-key" not in json.dumps(report)
+
+
 @pytest.mark.parametrize('body', [
     {'candidates': []},
     {'candidates':[{'finishReason':'MAX_TOKENS','content':{'parts':[{'text':'{"answer":"partial"}'}]}}]},

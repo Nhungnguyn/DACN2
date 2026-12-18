@@ -21,7 +21,7 @@ function send(method,params={}){return new Promise((resolve,reject)=>{const id=+
 async function evaluate(expression){const r=await send("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw new Error(r.exceptionDetails.exception?.description??r.exceptionDetails.text);return r.result?.value;}
 const body=()=>evaluate("document.body?.innerText ?? ''");
 const waitText=text=>until(async()=>(await body()).includes(text),text);
-async function click(text){assert.ok(await evaluate(`(()=>{const e=[...document.querySelectorAll('[role="button"],[role="tab"],button,a')].find(e=>e.getClientRects().length&&!e.closest('[aria-hidden="true"]')&&e.textContent.trim()===${JSON.stringify(text)});if(!e)return false;e.scrollIntoView({block:'center'});e.click();return true;})()`),`Missing ${text}`);await sleep(180);}
+async function click(text){assert.ok(await evaluate(`(()=>{const e=[...document.querySelectorAll('[role="button"],[role="tab"],[role="radio"],button,a')].find(e=>e.getClientRects().length&&!e.closest('[aria-hidden="true"]')&&e.textContent.trim()===${JSON.stringify(text)});if(!e)return false;e.scrollIntoView({block:'center'});e.click();return true;})()`),`Missing ${text}`);await sleep(180);}
 async function clickLabel(label){assert.ok(await evaluate(`(()=>{const e=[...document.querySelectorAll('[aria-label]')].find(e=>e.getAttribute('aria-label')===${JSON.stringify(label)}&&e.getClientRects().length&&!e.closest('[aria-hidden="true"]'));if(!e)return false;e.click();return true;})()`),`Missing ${label}`);}
 async function fill(label,text){
   await until(()=>evaluate(`(()=>{const e=[...document.querySelectorAll('input[aria-label],textarea[aria-label]')].find(e=>
@@ -75,7 +75,7 @@ async function enterGeminiWizard(title,examDate){
   await waitText("Cơ sở dữ liệu E2E");
   await click("Cơ sở dữ liệu E2E");
   await waitText("e2e-study-plan");await click("e2e-study-plan");
-  await click("Tiếp tục");await enterGoal(title,examDate);
+  await enterGoal(title,examDate);
   await click("Tiếp tục");await waitText("Chọn cách lập lịch");await click("Phân tích bằng Gemini");
   await click("Tiếp tục");await waitText("Kiểm tra phạm vi phân tích");
 }
@@ -126,7 +126,7 @@ try{
   const savedQuiz=events.find(e=>e.method==="Network.requestWillBeSent"&&e.params.request.url==="http://127.0.0.1:18115/quizzes"&&e.params.request.method==="POST");
   const savedQuestion=JSON.parse(savedQuiz.params.request.postData).questions.find(q=>q.prompt==="Câu hỏi đã chỉnh sửa E2E");
   assert.deepEqual(savedQuestion.options,["Edited A","Edited B","Edited C","Edited D"]);assert.equal(savedQuestion.correct_index,1);
-  await click((await body()).includes("1. Edited A")?"1. Edited A":"1. A");await waitText("Đã chọn 1/5 câu");await click("Nộp bài để chấm điểm");await click("Xác nhận nộp bài");await waitText("Kết quả bài làm");await waitText("4 bỏ trống");await shot("quiz-result-real-api.png");await click("Tự luyện lại các câu sai");await waitText("Luyện nhanh bằng các câu hỏi đã lưu");
+  await click((await body()).includes("A. Edited A")?"A. Edited A":"A. A");await waitText("Đã chọn 1/5 câu");await click("Nộp bài để chấm điểm");await click("Xác nhận nộp bài");await waitText("Kết quả bài làm");await waitText("4 bỏ trống");await shot("quiz-result-real-api.png");await click("Tự luyện lại các câu sai");await waitText("Luyện nhanh bằng các câu hỏi đã lưu");
   await navigate("/review");await waitText("Thống kê kết quả theo môn học");await click("Thống kê kết quả theo môn học");await waitText("1 lượt làm bài");await waitText("Cơ sở dữ liệu E2E");await shot("statistics-real-api.png");
   await navigate("/");
   await waitText("Tạo lộ trình học tập");await waitText("Tài liệu mới thêm");await waitText("Nguồn tạo đề · e2e-course");
@@ -138,11 +138,11 @@ try{
   const examDate=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
   await waitText("Tải PDF vào môn này");await click("Tải PDF vào môn này");await waitText("Chọn PDF từ thiết bị");
   await pickPdf("e2e-study-plan.pdf");
-  await waitText("đã chọn 1");await shot("plan-sources.png");await click("Tiếp tục");await enterGoal("Lộ trình cá nhân E2E",examDate,"1");
+  await waitText("đã chọn 1");await shot("plan-sources.png");await enterGoal("Lộ trình cá nhân E2E",examDate,"1");
   await click("Chọn ngày thi");await waitText("Đóng lịch");await shot("plan-date-picker.png");await click("Đóng lịch");
   await fill("Điểm mục tiêu (thang 10)","8,5");await click("Chưa học, muốn bắt đầu từ đầu");
   await shot("plan-form-real-api.png");
-  await click("Tiếp tục");await waitText("Chọn cách lập lịch");await click("Tiếp tục");await waitText("Xem trước lịch học");
+  await click("Tiếp tục");await waitText("Chọn cách lập lịch");await clickLabel("Lộ trình cơ bản theo quy tắc");await click("Tiếp tục");await waitText("Xem trước lịch học");
   await click("Xem trước lịch học");await waitText("Lịch học dự kiến");await click("Lưu lộ trình");await waitText("Lộ trình cá nhân E2E");
   const planRoute=await evaluate("location.pathname");
   await navigate("/");await waitText("Hôm nay chưa có bài học trong lịch này.");await waitText("Mở bài tiếp theo");await shot("home-no-lesson-today.png");
@@ -185,11 +185,13 @@ try{
   await waitText("Dời lịch bài này");await click("Dời lịch bài này");await fill("Ngày học mới (YYYY-MM-DD)",todayDate);
   await click("Xác nhận dời lịch");await waitText("Đã dời lịch đến");await waitText("Tiếp tục học");
   await click("Tiếp tục học");await waitText("Mở trang 1");const ruleLesson=await evaluate("location.pathname");
+  await waitText("Ý chính từ PDF");await waitText("A transaction groups database changes into one atomic operation.");
+  await click("Xem đoạn đối chiếu");await waitText("Ẩn đoạn đối chiếu");
   await navigate("/");await waitText("Tiếp tục học");await shot("home-lesson-today.png");await captureResponsive("home-active-plan");
   const text=await body();assert.ok(text.indexOf("Lộ trình đang học")<text.indexOf("Tính năng nổi bật"));
-  assert.ok(text.indexOf("Bài học hôm nay")<text.indexOf("Tính năng nổi bật"),"today's lesson must be prioritized over shortcuts");
+  assert.ok(text.indexOf("Tính năng nổi bật")<text.indexOf("Bài học hôm nay"),"mobile home follows the approved shortcut and lesson order");
   assert.equal(text.split("Tạo lộ trình học tập").length-1,0,"an active plan must not promote creating another plan");
-  await click("Tiếp tục học");await waitText("Mở trang 1");
+  await clickLabel("Tiếp tục học");await waitText("Mở trang 1");
   assert.equal(await evaluate("location.pathname"),ruleLesson,"Home and plan open the same saved lesson");
   await click("Hoàn thành bài học");await waitText("Đã lưu tiến độ tự đánh giá.");await navigate("/");await waitText("Đã hoàn thành lộ trình");
   await waitText("1/1 bài đã hoàn thành");await waitText("Tạo mục tiêu mới");
@@ -235,7 +237,7 @@ try{
   await click("+ Thêm thẻ thủ công");await fill("Câu hỏi","Câu hỏi ôn E2E");await fill("Đáp án","Đáp án ôn E2E");await click("Lưu thẻ");
   await waitText("Đã lưu thẻ.");await click("Ôn thẻ đến hạn trong bộ");await waitText("Thẻ 1/2");await captureResponsive("flashcards-front");
   await click("Thẻ tiếp →");await waitText("Thẻ 2/2");await click("← Thẻ trước");await waitText("Thẻ 1/2");
-  await clickLabel("Lật thẻ để xem đáp án");await waitText("Chạm để xem lại câu hỏi");await shot("flashcards-review-real-api.png");
+  await clickLabel("Lật thẻ để xem đáp án");await waitText("Chạm để ẩn đáp án");await shot("flashcards-review-real-api.png");
   await click("Đã nhớ");await waitText("Đã lưu Nhớ.");await click("Lịch sử ôn tập");await waitText("Lịch sau lượt này");await shot("flashcards-history-real-api.png");
   await navigate(lessonRoute);await waitText("Tự kiểm tra sau bài học");
   await click("Hỏi đáp AI");await click("Mở Gia sư AI");await waitText("Về bài học");
@@ -252,7 +254,7 @@ try{
     if(attempt){await navigate(firstExam);await waitText("Nộp bài để chấm điểm");}
     for(let index=0;index<3;index++){
       if(index)await click("Câu tiếp →");
-      await click("2. B");
+      await click("B. B");
       await waitText(`Đã chọn ${index+1}/5 câu`);
     }
     await click("Nộp bài để chấm điểm");await click("Xác nhận nộp bài");

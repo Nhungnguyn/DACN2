@@ -171,8 +171,11 @@ export default function CurriculumPanel({input,initialDraft}:{input?:PlanInput;i
         if (!lesson) return null;
         return <View key={number} style={ui.card}>
         <Text style={ui.eyebrow}>{kinds[lesson.kind]} · {lesson.scheduled_for??"Chưa xếp lịch"}</Text>
-        <Text style={ui.muted}>{lesson.objective}</Text>
-        <Text style={ui.muted}>{lesson.explanation}</Text>
+        {lesson.blocks?.length ? <Text style={ui.muted}>{lesson.blocks.find(block=>block.type==="paragraph"||block.type==="summary")?.text
+          ?? `${lesson.blocks.length} phần nội dung từ PDF`}</Text> : <>
+          <Text style={ui.muted}>{lesson.objective}</Text>
+          <Text style={ui.muted}>{lesson.explanation}</Text>
+        </>}
         <Text style={ui.caption}>Trang nguồn {lesson.sources.map(source=>source.page_start===source.page_end?source.page_start:`${source.page_start}–${source.page_end}`).join(", ")}</Text>
         {lesson.requires.length>0?<Text style={ui.caption}>Học sau bài {lesson.requires.map(before=>order.indexOf(before)+1).join(", ")}</Text>:null}
         {!draft.plan_id&&order.length>1?<View style={ui.row}>

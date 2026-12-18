@@ -112,6 +112,7 @@ class DemoPermission:
     budget: object
     checkpoint: list[str] | None = None
     subject: RetrievalScope | None = None
+    lexical: bool = False
 
 
 def install_demo_routes(app, engine, scope, ledger, *, defense_smoke=False, quiz_pilot=False):
@@ -169,6 +170,7 @@ def install_demo_routes(app, engine, scope, ledger, *, defense_smoke=False, quiz
             document_ids = tuple(document.id for document in documents if document.id in approvals)
         rows = []
         ready = set()
+        all_indexed = True
         for document in documents:
             row = {"id": str(document.id), "title": document.title, "included": document.id in document_ids,
                    "status": "excluded", "error": "PDF chưa được duyệt." if document.id not in approvals else "PDF ngoài phạm vi hội thoại này."}
@@ -178,8 +180,10 @@ def install_demo_routes(app, engine, scope, ledger, *, defense_smoke=False, quiz
                     indexing.scope.verify(db, user, document.id)
                     snapshot = indexing.snapshot(db)
                     row.update(snapshot)
-                    if snapshot["status"] == "completed":
+                    if snapshot["chunk_count"] > 0:
                         ready.add(document.id)
+                    if snapshot["embedded_chunk_count"] < snapshot["chunk_count"]:
+                        all_indexed = False
                 except HTTPException as error:
                     row.update(status="blocked", error=str(error.detail))
             rows.append(row)
@@ -188,16 +192,20 @@ def install_demo_routes(app, engine, scope, ledger, *, defense_smoke=False, quiz
         can_ask = False
         if budget:
             status = budget.status()
-            can_ask = not status["halted"] and all(status["remaining"][kind] > 0 for kind in PROVIDER_OPERATIONS["ask"])
+            required = {"chat"} if not all_indexed else PROVIDER_OPERATIONS["ask"]
+            can_ask = not status["halted"] and all(status["remaining"][kind] > 0 for kind in required)
         if not document_ids:
             message = "Môn chưa có PDF được duyệt cho Gemini."
         elif not available:
-            message = "Hãy kiểm tra và chuẩn bị đủ các PDF trong phạm vi môn học."
+            message = "Hãy xử lý PDF có thể trích xuất văn bản và kiểm tra phạm vi môn học."
         elif not can_ask:
             message = "Ngân sách Gemini của môn hoặc PDF đã hết, hoặc phiên đang dừng."
+        elif not all_indexed:
+            message = "PDF đã có văn bản; có thể chat bằng các đoạn văn bản liên quan. Chuẩn bị embedding là tùy chọn."
         else:
             message = "Có thể hỏi trên các PDF đã duyệt của môn học."
         return {"subject_id": str(selected.identifier), "documents": rows, "can_ask": can_ask,
+                "vector_ready": all_indexed,
                 "message": message}, document_ids, budget
 
     if scope is None:
@@ -238,7 +246,8 @@ def install_demo_routes(app, engine, scope, ledger, *, defense_smoke=False, quiz
                     if not status["can_ask"]:
                         raise HTTPException(429 if budget else 409, status["message"])
                     subject = RetrievalScope("subject", selected.identifier, ids)
-                    return DemoPermission(user.id, ids, budget, subject=subject)
+                    return DemoPermission(user.id, ids, budget, subject=subject,
+                                          lexical=not status["vector_ready"])
             if operation == "advance":
                 _, state = document_summary.load(db, user.id, identifier)
                 identifier = UUID(state["document_id"])
@@ -259,7 +268,8 @@ def install_demo_routes(app, engine, scope, ledger, *, defense_smoke=False, quiz
                 if indexing.already_running():
                     raise HTTPException(409, "PDF đang được lập chỉ mục tự động. Hãy xem tiến độ hiện tại.")
                 checkpoint = [str(chunk.id) for chunk in chunks if chunk.embedding is None][:settings.ai_embedding_batch_size]
-            return DemoPermission(user.id, (identifier,), indexing.ledger, checkpoint)
+            lexical = operation == "ask" and any(chunk.embedding is None for chunk in chunks)
+            return DemoPermission(user.id, (identifier,), indexing.ledger, checkpoint, lexical=lexical)
 
     @app.middleware("http")
     async def demo_scope(request, call_next):
@@ -290,17 +300,18 @@ def install_demo_routes(app, engine, scope, ledger, *, defense_smoke=False, quiz
                 return await call_next(request)
             budget = permission.budget
             remaining = await to_thread.run_sync(budget.status)
+            provider_operation = "ask_lexical" if operation == "ask" and permission.lexical else operation
             if defense_smoke and any(remaining.get("operation_remaining", {}).get(operation, {}).get(kind, 0) <= 0
                                      for kind in PROVIDER_OPERATIONS[operation]):
                 raise HTTPException(429, "Thao tác đã hết lượt trong phiên bảo vệ.")
-            if remaining["halted"] or any(remaining["remaining"][kind] <= 0 for kind in PROVIDER_OPERATIONS[operation]):
+            if remaining["halted"] or any(remaining["remaining"][kind] <= 0 for kind in PROVIDER_OPERATIONS[provider_operation]):
                 raise HTTPException(429, "Gemini DEMO đã hết ngân sách hoặc đã dừng. Kiểm tra trạng thái, không bấm gửi lại.")
             parts = [route, payload.model_dump(mode="json") if payload else None, permission.checkpoint]
             ids = [str(identifier) for identifier in permission.document_ids]
             stable_scope = ids[0] if permission.subject is None else sorted(ids)
             fingerprint = digest(parts if scope is not None else [str(permission.owner), stable_scope, *parts])
             await to_thread.run_sync(budget.claim, fingerprint)
-            active = DemoOperation(operation, budget=budget)
+            active = DemoOperation(provider_operation, budget=budget)
             permit = ACTIVE_OPERATION.set(active)
             history = rag_chat.INCLUDE_CONVERSATION_HISTORY.set(False)
             subject_token = rag_chat.APPROVED_SUBJECT_SCOPE.set(permission.subject)

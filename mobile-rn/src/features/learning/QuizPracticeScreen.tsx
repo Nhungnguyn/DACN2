@@ -8,7 +8,7 @@ import { libraryApi } from "../../services/library";
 import { accessPdf } from "../../services/pdfAccess";
 import { colors } from "../../theme";
 import { Choice } from "../flashcards/components";
-import { EmptyState, Progress, ScreenTopBar, StudyCard, StudyScreen, ui } from "../library/components/LibraryUI";
+import { EmptyState, Progress, ScreenTopBar, StudyCallout, StudyCard, StudyScreen, ui } from "../library/components/LibraryUI";
 
 export default function QuizPracticeScreen({ exam }: { exam: QuizExam }) {
   const { runAuthenticated } = useAuth();
@@ -65,10 +65,7 @@ export default function QuizPracticeScreen({ exam }: { exam: QuizExam }) {
 
   return <StudyScreen reading branded={false}>
     <ScreenTopBar title="Luyện từng câu" />
-    <StudyCard style={{ backgroundColor: colors.blueSoft }}>
-      <Text style={ui.sectionTitle}>{exam.quiz.title}</Text>
-      <Text style={ui.muted}>Kiểm tra và xem giải thích sau mỗi câu. Lượt luyện không ghi vào điểm Quiz.</Text>
-    </StudyCard>
+    <StudyCallout icon="file" tone="blue" title={exam.quiz.title} message="Kiểm tra và xem giải thích sau mỗi câu. Lượt luyện không ghi vào điểm Quiz."/>
     {question ? <>
       <View style={ui.sectionRow}>
         <Text style={ui.eyebrow}>Câu {position + 1}/{round.length}</Text>

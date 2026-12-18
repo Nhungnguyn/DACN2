@@ -18,6 +18,7 @@ import { ExamDateField } from "./ExamDateField";
 import { documentState } from "../library/presentation";
 
 const headings = ["Chọn môn học và PDF", "Thiết lập mục tiêu", "Chọn cách lập lịch", "Kiểm tra và xác nhận"];
+const creationSteps = [0, 2, 3];
 const levels: [KnowledgeLevel, string][] = [
   ["foundation", "Chưa học, muốn bắt đầu từ đầu"], ["developing", "Đã học nhưng chưa nắm vững"], ["confident", "Đã hiểu, muốn luyện đề"],
 ];
@@ -25,14 +26,14 @@ const levels: [KnowledgeLevel, string][] = [
 export default function PlanFormScreen() { return <StudyGate><Loader /></StudyGate>; }
 
 function Loader() {
-  const { id, subjectId, documentId, scope } = useLocalSearchParams<{ id?: string; subjectId?: string; documentId?: string; scope?: string }>();
+  const { id, subjectId, documentId } = useLocalSearchParams<{ id?: string; subjectId?: string; documentId?: string }>();
   const { runAuthenticated } = useAuth();
   const plan = useRemote(useCallback(() => id ? runAuthenticated(token => studyApi.plan(token, id)) : Promise.resolve(null), [id, runAuthenticated]));
   if (id && (!plan.data || plan.error)) return <StudyScreen reading branded={false}><ScreenTopBar title="Chỉnh mục tiêu" /><RemoteState loading={plan.loading} error={plan.error} onRetry={() => void plan.reload()} /></StudyScreen>;
-  return <Form key={id ?? documentId ?? "new"} initial={plan.data ?? undefined} preselectedSubject={subjectId} preselectedDocument={documentId} focusTopics={scope==="priority"} />;
+  return <Form key={id ?? documentId ?? "new"} initial={plan.data ?? undefined} preselectedSubject={subjectId} preselectedDocument={documentId} />;
 }
 
-function Form({ initial, preselectedSubject, preselectedDocument, focusTopics }: { initial?: Plan; preselectedSubject?: string; preselectedDocument?: string; focusTopics:boolean }) {
+function Form({ initial, preselectedSubject, preselectedDocument }: { initial?: Plan; preselectedSubject?: string; preselectedDocument?: string }) {
   const { runAuthenticated } = useAuth();
   const subjects = useRemoteList(useCallback((offset: number) => runAuthenticated(token => libraryApi.subjects(token, offset)), [runAuthenticated]));
   const [step, setStep] = useState(initial ? 1 : 0);
@@ -57,7 +58,7 @@ function Form({ initial, preselectedSubject, preselectedDocument, focusTopics }:
   const withGoal = !!feature.data?.goals_enabled && includeGoal;
   const aiConfigured = !!feature.data?.goals_enabled && feature.data.curriculum_configured === true;
   const canChooseAI = aiConfigured && documentIds.length === 1 && withGoal;
-  const createWithAI = method==="gemini" || (method===undefined && focusTopics && canChooseAI);
+  const createWithAI = method==="gemini" || (method===undefined && !initial && canChooseAI);
   const today=todayInZone(zone.trim());
   const scoreValue = Number(score.replace(",", "."));
   const validScore = /^(?:[1-9]|10)(?:[.,]\d)?$/.test(score) && scoreValue <= 10;
@@ -76,10 +77,11 @@ function Form({ initial, preselectedSubject, preselectedDocument, focusTopics }:
         daily_minutes: Number(minutes), timezone: zone.trim(),
         ...(withGoal ? { goal: { target_score_tenths: Math.round(scoreValue * 10), knowledge_level: level } } : {}) }
     : null;
+  const stepIndex = creationSteps.indexOf(step);
   function goBack() {
     setError(null);
     setPreview(null);
-    setStep(step === 3 && initial ? 1 : step - 1);
+    setStep(initial ? step === 3 ? 1 : 0 : creationSteps[stepIndex - 1]);
   }
   function continueWizard() {
     setError(null);
@@ -87,7 +89,7 @@ function Form({ initial, preselectedSubject, preselectedDocument, focusTopics }:
       setError("Chọn môn học và ít nhất một PDF.");
       return;
     }
-    if (step !== 0 && !input) {
+    if ((!initial || step !== 0) && !input) {
       setError("Kiểm tra tên, ngày thi, số phút học và điểm mục tiêu từ 1 đến 10.");
       return;
     }
@@ -95,7 +97,7 @@ function Form({ initial, preselectedSubject, preselectedDocument, focusTopics }:
       setError("Để phân tích bằng Gemini, hãy chọn một PDF và nhập mục tiêu học tập.");
       return;
     }
-    setStep(initial && step === 1 ? 3 : step + 1);
+    setStep(initial ? step === 0 ? 1 : 3 : creationSteps[stepIndex + 1]);
   }
   async function processSchedule(commit: boolean) {
     if (inFlight.current || !input || (commit && !preview) || feature.loading || feature.error || !feature.data) return;
@@ -126,19 +128,20 @@ function Form({ initial, preselectedSubject, preselectedDocument, focusTopics }:
     <ScreenTopBar title={initial ? "Chỉnh mục tiêu" : "Tạo lộ trình học tập"} />
     <RemoteState loading={feature.loading} error={feature.error} onRetry={() => void feature.reload()} />
     <View style={styles.stepIntro}>
-      <View style={styles.stepIcon}><AppIcon name={step===0?"book":step===1?"target":step===2?"route":"calendar"} color={colors.blue}/></View>
+      <View style={styles.stepIcon}><AppIcon name={step===0?"sparkles":step===1?"target":step===2?"route":"calendar"} color={colors.blue}/></View>
       <View style={styles.stepText}>
-        <Text style={ui.caption}>{initial ? initial.subject_name : `Bước ${step + 1} / ${headings.length}`}</Text>
-        <Text accessibilityRole="header" style={ui.sectionTitle}>{headings[step]}</Text>
+        <Text style={ui.caption}>{initial ? initial.subject_name : `Bước ${stepIndex + 1} / ${creationSteps.length}`}</Text>
+        <Text accessibilityRole="header" style={styles.stepTitle}>{headings[step]}</Text>
+        {!initial && step === 0 ? <Text style={ui.caption}>Chọn môn, đặt mục tiêu và thêm PDF để StudyAI xếp lịch ôn tập.</Text> : null}
         {!initial ? <View accessibilityRole="progressbar" accessibilityLabel="Các bước tạo lộ trình"
-          accessibilityValue={{min:0,max:4,now:step+1}} style={styles.segments}>
-          {headings.map((heading,index)=><View key={heading} style={[styles.segment,index<=step&&styles.segmentFilled]}/>)}
+          accessibilityValue={{min:0,max:creationSteps.length,now:stepIndex+1}} style={styles.segments}>
+          {creationSteps.map(key=><View key={key} style={[styles.segment,key<=step&&styles.segmentFilled]}/>)}
         </View> : null}
       </View>
     </View>
     {step === 0 ? <>
-      {initial ? <Text style={ui.cardTitle}>{initial.subject_name}</Text> : <View style={ui.card}>
-        <Text style={ui.cardTitle}>Môn học</Text>
+      {initial ? <Text style={ui.cardTitle}>{initial.subject_name}</Text> : <View style={styles.formGroup}>
+        <Text style={ui.cardTitle}>Bạn muốn học môn gì?</Text>
         <RemoteState loading={subjects.loading} error={subjects.error} onRetry={() => void subjects.reload()} />
         {!subjects.loading && !subjects.error && !subjects.data.length
           ? <PrimaryButton label="Thêm tài liệu và môn học" secondary onPress={() => router.push({ pathname: "/(tabs)/documents", params: { add: "1" } })} /> : null}
@@ -146,24 +149,9 @@ function Form({ initial, preselectedSubject, preselectedDocument, focusTopics }:
           onPress={() => { if (subject.id !== subjectId) { setSubjectId(subject.id); setDocumentIds([]); } }} />)}
         {subjects.hasMore ? <PrimaryButton label="Tải thêm môn" secondary onPress={() => void subjects.loadMore()} /> : null}
       </View>}
-      {subjectId ? <View style={ui.card}>
-        <Text style={ui.cardTitle}>Tài liệu cần ôn · đã chọn {documentIds.length}</Text>
-        {withGoal?<Text style={ui.caption}>Phân tích bằng Gemini hiện hỗ trợ một PDF cho mỗi lộ trình.</Text>:null}
-        <RemoteState loading={documents.loading} error={documents.error} onRetry={() => void documents.reload()} />
-        {!documents.loading && !documents.error ? documents.data.filter(document => document.subject_id === subjectId).map(document =>
-          <View key={document.id} style={{gap:4}}>
-          <Choice label={document.title}
-            active={documentIds.includes(document.id)} disabled={!!initial?.generated || (withGoal && document.status !== "ready" && !documentIds.includes(document.id))}
-            onPress={() => setDocumentIds(ids => ids.includes(document.id) ? ids.filter(id => id !== document.id) : [...ids, document.id])} />
-          <Text style={ui.caption}>{formatFileSize(document.size_bytes)} · {documentState(document).label}</Text>
-          </View>) : null}
-        {!initial?.generated ? <Pressable accessibilityRole="button" style={styles.upload} onPress={() => setUpload(true)}>
-          <AppIcon name="plus"/><Text style={ui.eyebrow}>Tải PDF vào môn này</Text>
-        </Pressable> : null}
-        {documents.hasMore ? <PrimaryButton label="Tải thêm PDF" secondary onPress={() => void documents.loadMore()} /> : null}
-      </View> : null}
     </> : null}
-    {step === 1 ? <View style={ui.card}>
+    {step === 1 || (!initial && step === 0) ? <View style={styles.formGroup}>
+      {!initial?<Text accessibilityRole="header" style={ui.sectionTitle}>Thiết lập mục tiêu</Text>:null}
       <Field label="Tên kế hoạch" value={title} onChange={setTitle} maxLength={160} />
       <ExamDateField value={exam} onChange={setExam} disabled={false} firstDay={firstDay} lastDay={lastDay} />
       {daysRemaining!==null?<Text accessibilityLiveRegion="polite" style={ui.caption}>Còn {daysRemaining} ngày đến kỳ thi.</Text>:null}
@@ -177,10 +165,34 @@ function Form({ initial, preselectedSubject, preselectedDocument, focusTopics }:
         <Field label="Điểm mục tiêu (thang 10)" value={score} onChange={setScore} maxLength={4} inputMode="decimal" />
         <View style={ui.row}>{[6,7,8,9,10].map(points=><Choice key={points} label={`${points} điểm`}
           active={scoreValue===points} onPress={()=>setScore(String(points))}/>)}</View>
-        <Text style={ui.cardTitle}>Trình độ hiện tại</Text>
-        <View style={styles.options}>{levels.map(([key, label]) => <Choice key={key} label={label} active={level === key} onPress={() => setLevel(key)} />)}</View>
+        <Text style={ui.cardTitle}>Mức độ hiểu bài hiện tại</Text>
+        <View accessibilityRole="radiogroup" style={styles.radioGroup}>{levels.map(([key, label]) =>
+          <Pressable key={key} accessibilityRole="radio" accessibilityState={{ checked: level === key }}
+            onPress={() => setLevel(key)} style={[styles.radioChoice, level === key && styles.radioChoiceActive]}>
+            <View style={[styles.radioMark, level === key && styles.radioMarkActive]}>{level === key ? <View style={styles.radioDot} /> : null}</View>
+            <Text style={styles.radioText}>{label}</Text>
+          </Pressable>)}</View>
       </> : feature.data?.goals_enabled ? <PrimaryButton label="Thêm điểm mục tiêu và trình độ" secondary onPress={() => setIncludeGoal(true)} />
         : feature.data && !feature.loading ? <Text style={ui.muted}>Điểm mục tiêu và trình độ chưa được bật trên môi trường này.</Text> : null}
+    </View> : null}
+    {step === 0 ? <View style={styles.formGroup}>
+      <View style={ui.sectionRow}><Text style={ui.cardTitle}>Tài liệu học tập</Text>{subjectId?<Text style={ui.caption}>đã chọn {documentIds.length}</Text>:null}</View>
+      {subjectId ? <>
+        {aiConfigured ? <Text style={ui.caption}>Phân tích bằng Gemini hỗ trợ một PDF cho mỗi lộ trình.</Text> : null}
+        <RemoteState loading={documents.loading} error={documents.error} onRetry={() => void documents.reload()} />
+        {!documents.loading && !documents.error ? documents.data.filter(document => document.subject_id === subjectId).map(document =>
+          <View key={document.id} style={{gap:4}}>
+            <Choice label={document.title}
+              active={documentIds.includes(document.id)} disabled={!!initial?.generated || (withGoal && document.status !== "ready" && !documentIds.includes(document.id))}
+              onPress={() => setDocumentIds(ids => ids.includes(document.id) ? ids.filter(id => id !== document.id) : [...ids, document.id])} />
+            <Text style={ui.caption}>{formatFileSize(document.size_bytes)} · {documentState(document).label}</Text>
+          </View>) : null}
+        {!initial?.generated ? <Pressable accessibilityRole="button" style={styles.upload} onPress={() => setUpload(true)}>
+          <View style={styles.uploadIcon}><AppIcon name="upload"/></View>
+          <Text style={ui.eyebrow}>Tải PDF vào môn này</Text>
+        </Pressable> : null}
+        {documents.hasMore ? <PrimaryButton label="Tải thêm PDF" secondary onPress={() => void documents.loadMore()} /> : null}
+      </> : <Text style={ui.caption}>Chọn môn học để thêm hoặc chọn PDF cho lộ trình.</Text>}
     </View> : null}
     {step === 2 ? <View style={ui.card}>
       <Choice label="Lộ trình cơ bản theo quy tắc" active={!createWithAI} onPress={() => setMethod("rules")} />
@@ -219,13 +231,23 @@ function Form({ initial, preselectedSubject, preselectedDocument, focusTopics }:
 }
 
 const styles=StyleSheet.create({
-  stepIntro:{flexDirection:"row",alignItems:"center",gap:12,padding:14,backgroundColor:colors.blueSoft,borderRadius:16},
+  stepIntro:{flexDirection:"row",alignItems:"center",gap:12,padding:13,backgroundColor:colors.blueSoft,borderRadius:16},
   stepIcon:{width:42,height:42,borderRadius:14,backgroundColor:colors.surface,alignItems:"center",justifyContent:"center"},
   stepText:{flex:1,gap:4},
+  stepTitle:{color:colors.text,fontSize:17,lineHeight:22,fontWeight:"700"},
   segments:{flexDirection:"row",gap:5,marginTop:4},
   segment:{flex:1,height:4,borderRadius:4,backgroundColor:"#CCDCF2"},
   segmentFilled:{backgroundColor:colors.primary},
-  upload:{minHeight:70,borderWidth:1,borderStyle:"dashed",borderColor:"#94CDBD",borderRadius:14,backgroundColor:"#F1FBF7",alignItems:"center",justifyContent:"center",gap:4},
+  formGroup:{gap:10},
+  upload:{minHeight:98,borderWidth:1,borderStyle:"dashed",borderColor:"#9BAFBC",borderRadius:14,backgroundColor:"#F1F5F8",alignItems:"center",justifyContent:"center",gap:5},
+  uploadIcon:{width:36,height:36,borderRadius:12,backgroundColor:colors.primarySoft,alignItems:"center",justifyContent:"center"},
+  radioGroup:{backgroundColor:colors.surface,borderWidth:1,borderColor:colors.border,borderRadius:14,padding:5,gap:3},
+  radioChoice:{flexDirection:"row",minHeight:44,alignItems:"center",paddingHorizontal:9,gap:9,borderRadius:10},
+  radioChoiceActive:{backgroundColor:colors.primarySoft},
+  radioMark:{width:17,height:17,borderRadius:9,borderWidth:1.5,borderColor:"#9BAFBC",alignItems:"center",justifyContent:"center"},
+  radioMarkActive:{borderColor:colors.primary},
+  radioDot:{width:9,height:9,borderRadius:5,backgroundColor:colors.primary},
+  radioText:{flex:1,color:colors.text,fontSize:14,lineHeight:20},
   options:{gap:8},
 });
 

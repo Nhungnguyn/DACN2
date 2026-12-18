@@ -205,9 +205,15 @@ def prepare_existing_document(document_id: UUID, user: User = Depends(get_curren
 
 
 @router.get("/documents/{document_id}/chunks", response_model=list[ChunkResponse])
-def get_chunks(document_id: UUID, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    owned_document(db, document_id, user.id)
-    return db.scalars(select(DocumentChunk).where(DocumentChunk.document_id == document_id, DocumentChunk.user_id == user.id).order_by(DocumentChunk.chunk_index).offset(offset).limit(limit)).all()
+def get_chunks(document_id: UUID, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+               page: int | None = Query(None, ge=1), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    document = owned_document(db, document_id, user.id)
+    query = select(DocumentChunk).where(DocumentChunk.document_id == document_id, DocumentChunk.user_id == user.id)
+    if page is not None:
+        if document.page_count is not None and page > document.page_count:
+            raise HTTPException(422, "Trang nguồn không nằm trong PDF.")
+        query = query.where(DocumentChunk.page_start == page, DocumentChunk.page_end == page)
+    return db.scalars(query.order_by(DocumentChunk.chunk_index).offset(offset).limit(limit)).all()
 
 
 @router.get("/documents/{document_id}/file")
